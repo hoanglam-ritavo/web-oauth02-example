@@ -4,6 +4,14 @@
 
 ## Current verification status
 
+### Userinfo contract update — 2026-12-08
+
+TypeScript, ESLint, build, and `git diff --check` passed. The standalone `npm test` run passed all 141 tests, including mobile handoff and profile HTTP tests. A JWKS recovery case failed during an earlier concurrent test run and passed in the standalone run.
+
+Chrome smoke passed in web mode with a fictional provider returning `position: null`. `npm run docs:check` passed its four fixtures and checked the local Markdown. Subprocess and browser checks ran with permitted localhost access. Live Rita ID and Mobile A interoperability remain separate deployment checks.
+
+### Documentation and flow verification — 2026-10-23
+
 Documentation/flow/regression maintenance on **2026-10-23**, revision c796582 plus the pre-existing working tree. Scope: Markdown, flow relocation, regression tests, documentation checker and its npm script. Runtime, dependencies, local env and sibling sources are unchanged by this task.
 
 | Check | Result |
@@ -26,11 +34,11 @@ Not executed: native devices/deep links, live Rita ID/HRM, client provisioning, 
 
 | Area | Evidence | Boundary |
 | --- | --- | --- |
-| Shared OAuth/profile | [OAuth tests](../test/oauth.test.ts), [profile](../test/profile.test.ts), [JWKS recovery](../test/jwks-recovery.test.ts), [lifecycle](../test/lifecycle.test.ts) | Fictional tokens/providers; schema, purpose, refresh uncertainty and concurrency, not live Rita compatibility. |
+| Shared OAuth/profile | [OAuth tests](../test/oauth.test.ts), [profile](../test/profile.test.ts), [JWKS recovery](../test/jwks-recovery.test.ts), [lifecycle](../test/lifecycle.test.ts) | Fictional providers exercise token purpose, nullable position and department ID, learning group, active state, refresh uncertainty and concurrency. |
 | Web | [App](../test/app.test.ts), [cookie/SPA](../test/cookie-spa.test.ts), [guard](../test/rita-auth.guard.test.ts), [Chrome](../test/browser-smoke.mjs) | Cookie/state/CSRF, safe UI and logout; Chrome runs separately in web and both. |
 | Mobile | [Mobile regressions](../test/mobile.test.ts), [HTTP/RSA](../test/mobile-http.test.ts) | Handoff/replay, accepted identity/client/scope consistency, GET response/POST rejection, refresh/logout and isolation; no original-grant binding proof. |
 | Mode/config/startup | [Environment](../test/environment.test.ts), [startup](../test/startup.test.ts) | web/mobile/both route matrix; source and dist profile startup from unrelated cwd using temporary fictional files. |
-| A compatibility | [Compatibility script](../scripts/test-mobile-compat.mjs) | Actual A adapter against B HTTP and fictional RSA/JWKS; no native browser/deep link or real account. |
+| A compatibility | [Compatibility script](../scripts/test-mobile-compat.mjs) | Requires a Mobile A adapter that implements handoff. The B HTTP tests cover the example's current profile contract. |
 | Documentation | [Checker](../scripts/check-docs.mjs), [checker fixtures](../test/docs-check.test.ts) | Local links/anchors, current commands/paths, flow relocation; no remote URL availability check. |
 
 ## Current validation commands
@@ -44,7 +52,6 @@ npm test
 npm run build
 npm run docs:check
 npm run test:browser
-npm run test:mobile-compat
 git diff --check
 ```
 
@@ -60,7 +67,7 @@ $env:TEST_STARTUP_ARTIFACT='dist'
 node --import tsx --test test/startup.test.ts
 ```
 
-Build before the dist startup check. Chrome defaults to the installed Windows path; CHROME_PATH selects another executable. Tests require subprocess/loopback access. Compatibility needs the adjacent Mobile A checkout or MOBILE_EXAMPLE_PATH. Report unavailable environments explicitly; mocks do not replace those checks.
+Build before the dist startup check. Chrome defaults to the installed Windows path. `CHROME_PATH` selects another executable. Tests require subprocess and loopback access. `npm run test:mobile-compat` needs a handoff-capable Mobile A checkout at the adjacent path or `MOBILE_EXAMPLE_PATH`.
 
 The docs checker scans root Markdown and docs recursively. It validates inline local links, heading slugs (including duplicates) and HTML anchors; fenced/inline code is excluded from link discovery. Current npm scripts and explicit test/script file references are checked against their owning package. To switch command ownership, use a docs:project HTML comment containing a root-relative project path, then reset to a dot for this project. Historical start/end markers exclude old commands/paths only; historical links remain checked. Keep such markers limited to preserved dated records.
 
@@ -158,7 +165,7 @@ The remainder preserves the previous dated verification snapshot; it is not a cl
 | Leakage/XSS | lifecycle/adapter tests and [Chrome smoke](../test/browser-smoke.mjs): token/secret absence from API/HTML/logs/cookie; profile rendered as text; HttpOnly cookie inaccessible to JS; no localStorage/sessionStorage credentials |
 | Browser lifecycle | Chrome smoke: browser login against a fictional provider, reload/deep link, query cleanup, automatic/manual refresh, double-click suppression, stable key, 403/offline/503 retention and retry, cross-tab logout, late profile after logout ignored, private UI cleared on 401 |
 | Backend boundary | Current backend OAuth eligibility excludes DEVELOPER users. Example parser rejects that group; OAuth access tokens remain distinct from SSO tokens for portal routes. Backend behavior is based on source inspection, not a live backend check here. |
-| Profile contract | Parser unit and OAuth/HTTP tests: required avatar and nested position, nullable/empty values, unknown-field stripping, subject matching, malformed payload rejection and profile propagation through callback, /api/me and refresh |
+| Profile contract | Parser unit and OAuth/HTTP tests: `active`, nullable integer `learning_group_id`, nullable `position`, and nullable string `ids_path` for an assigned position. Covers malformed or missing fields, subject matching, unknown-field stripping, and propagation through web callback/profile/refresh and mobile handoff/profile. |
 | Signing keys | Backend jwks.service.spec.ts: dynamic active signing kid, retired key validation/JWKS, no private JWK material, multiple-active failure. Real PostgreSQL tests: two service cold starts produce one signing key under advisory lock; twelve simultaneous signing transactions reuse their own connections |
 | SQL lifecycle | Backend oauth-session-postgres.spec.ts: real simultaneous code redemption/refresh, replay revocation, rollback on signing/write failures, revoke isolation and direct refresh concurrency in generated disposable schemas |
 | Portal contract | Portal tests preserve OAuth params/state/PKCE through login and consent, recover SSO using /auth/refresh, and keep business/transient failures separate from session expiry |

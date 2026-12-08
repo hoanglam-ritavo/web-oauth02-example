@@ -60,7 +60,9 @@ Mutation buttons prevent duplicate requests. BroadcastChannel sends only `change
 ## Provider contracts and remaining limits
 
 JWT verification requires RS256, kid, sub, aud, exp, token_use=oauth_access and the expected client audience.
-Userinfo _id must match JWT sub and satisfy the profile contract, including avatar and the nested position parser.
+Userinfo `_id` must match JWT `sub`. The shared profile parser carries `active`, nullable `learning_group_id`,
+and nullable `position` to the web and mobile responses. For a position object it validates `text`, preserves the
+nullable `ids_path` string, and copies the allowlisted parser fields. See the [profile contract](README.md#http-contract).
 JWT-purpose separation is a Rita ID contract, not a complete OIDC implementation; issuer/discovery are not added.
 For an established session, JWKS transport/HTTP/JSON/schema outages return 503 without discarding credentials, allowing verification
 to be retried. If refresh has already rotated tokens, the replacement is retained; the old refresh token is never replayed.

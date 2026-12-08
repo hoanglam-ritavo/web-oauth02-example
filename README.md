@@ -127,19 +127,20 @@ Unknown API/auth/assets return 404, never SPA HTML. Auth/private/bootstrap respo
 Refresh/logout accept JSON or URL-encoded bodies but always return JSON; old form redirect behavior is removed.
 An injected JSON callback mode is retained for isolated integration tests; the running server uses redirects.
 
-The example requires the current Rita ID `/auth/oauth/userinfo` contract: all nine fields
-`_id`, `name`, `email`, `employee_id`, `phone_number`, `is_developer`, `groups`, `avatar` and `position`
-must be present. `_id` must match the verified JWT subject and is exposed as `sub`.
+The example requires all eleven base fields from Rita ID `/auth/oauth/userinfo`.
+They are `_id`, `name`, `email`, `employee_id`, `phone_number`, `active`, `is_developer`,
+`groups`, `learning_group_id`, `avatar` and `position`. `_id` must match the verified JWT subject and is exposed as `sub`.
+`active` is a boolean profile field. `learning_group_id` is an integer or null.
 `avatar`, `employee_id` and `phone_number` are strings or null.
-`position` contains `text` (string or null) and `parser`, with string categories
+`position` is null when unavailable. A position object includes nonblank `text`, required `ids_path`
+(a string or null) and `parser`. The parser has string categories
 `group`, `company`, `department`, `board`, `region`, `store`, `warehouse`, `factory`,
 `workshop`, `showroom`, `center`, `cafe`, plus `others` (an array of strings).
-Empty categories are empty strings; an unavailable position uses null text and an empty parser.
-The example preserves these values without reparsing text, strips unknown fields at every level,
-and rejects missing or mistyped fields rather than filling defaults for older backend versions.
+Empty categories are empty strings. The example preserves the department ID path verbatim,
+copies the parser values, strips unknown fields at every level and rejects missing or mistyped fields.
 OAuth profiles accept `EMPLOYEE`, `CUSTOMER` and `ENTERPRISE`; `DEVELOPER` is excluded by the
-backend OAuth eligibility policy. `/api/me`, refresh and JSON callback responses include the
-new profile fields. Provider 503 responses remain temporary failures, not empty profiles.
+backend OAuth eligibility policy. `/api/me`, refresh, JSON callback and mobile profile responses
+use the same profile shape. A provider 503 follows the existing temporary-failure path.
 
 The SPA keeps CSRF only in memory, never reads the HttpOnly cookie and never replays a POST automatically.
 401 clears private UI without redirect loops. Transient, network, 403 and configuration errors remain visible.
@@ -153,7 +154,6 @@ npm run typecheck
 npm test
 npm run build
 npm run test:browser
-npm run test:mobile-compat
 npm run docs:check
 ```
 
@@ -162,12 +162,15 @@ Set SMOKE_EXAMPLE_MODE=both to repeat Chrome smoke with both branches enabled (d
 Set CHROME_PATH if Chrome is not at its default Windows path. The script prints its temporary profile path.
 Build serves only static public assets and the bundled Axios script; it does not depend on the working directory.
 
-Upgrade backend first, then portal if required, then restart this example. Access tokens missing `token_use` are rejected;
+Upgrade backend first, then portal if required, then restart this example. Confirm the backend schema includes
+`res_users.department_id` and that `userinfo` returns `ids_path` on every position object, including a null value
+when the department ID is unassigned. Access tokens missing `token_use` are rejected;
 valid Rita ID refresh tokens can obtain new-purpose tokens, otherwise users sign in again.
 Deploying this example invalidates the old RAM sessions and cookie format. Do not roll back to an unsafe token boundary.
 
-Current verification on 2026-10-23 is recorded in [the test matrix](docs/TEST-MATRIX.md#current-verification-status).
-`test:mobile-compat` explicitly requires the sibling Mobile Example (or MOBILE_EXAMPLE_PATH); regular build/tests do not.
+Current verification is recorded in [the test matrix](docs/TEST-MATRIX.md#current-verification-status).
+The mobile HTTP tests in `npm test` exercise this example's handoff and profile contract. The separate
+`test:mobile-compat` command requires a Mobile A checkout (or `MOBILE_EXAMPLE_PATH`) that implements the handoff adapter.
 All sessions remain RAM-only, including mobile; production is still disabled. Mobile token acceptance establishes
 subject/client/scope consistency by refresh, not proof that the original pair came from the same OAuth grant.
 Historical pre-SPA baseline on 2026-10-17: 69 tests, typecheck, build and Chrome smoke passed with a fictional provider.

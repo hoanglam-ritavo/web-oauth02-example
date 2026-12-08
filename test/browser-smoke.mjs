@@ -45,11 +45,8 @@ host.get('/provider/auth/oauth/userinfo', async (_req, res) => {
   userinfos++;
   if (userinfoStatus !== 200) { res.sendStatus(userinfoStatus); return; }
   res.json({ _id: subject, name: '<img src=x onerror="window.injected=true">', email: 'fixture@example.com',
-    employee_id: null, phone_number: null, groups: 'EMPLOYEE', is_developer: false,
-    avatar: null, position: { text: null, parser: {
-      group: '', company: '', department: '', board: '', region: '', store: '',
-      warehouse: '', factory: '', workshop: '', showroom: '', center: '', cafe: '', others: [],
-    } } });
+    employee_id: null, phone_number: null, active: true, groups: 'EMPLOYEE', is_developer: false,
+    learning_group_id: 42, avatar: null, position: null });
 });
 host.post('/provider/auth/oauth/revoke', (_req, res) => res.sendStatus(200));
 const server = host.listen(0, '127.0.0.1');
@@ -98,6 +95,11 @@ try {
   await waitFor('document.querySelector("main")?.dataset.state === "anonymous"');
   await evaluate('document.getElementById("login").click()');
   await waitFor('document.querySelector("main")?.dataset.state === "authenticated"');
+  const displayedProfile = await evaluate('JSON.parse(document.getElementById("profile").textContent)');
+  assert.equal(displayedProfile.sub, subject);
+  assert.equal(displayedProfile.active, true);
+  assert.equal(displayedProfile.learning_group_id, 42);
+  assert.equal(displayedProfile.position, null);
   assert.equal(await evaluate('Boolean(window.injected)'), false);
   assert.equal(await evaluate('document.querySelector("#profile img") !== null'), false);
   assert.equal(await evaluate('document.cookie.includes("rita_example.key")'), false);

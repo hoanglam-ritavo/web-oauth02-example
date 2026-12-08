@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import request from "supertest";
 import { generateKeyPair, SignJWT, createLocalJWKSet, exportJWK } from "jose";
 import { createApp } from "../src/app.js";
+import type { Profile } from "../src/auth/profile.js";
 import { createOAuthClient } from "./provider-fixture.js";
 import { readWebConfig as readConfig } from "./web-config.js";
 
@@ -24,9 +25,11 @@ function fixture(options: { refresh?: boolean; lifetime?: number } = {}) {
     SESSION_SECRET: "s".repeat(40),
   });
   if (options.lifetime !== undefined) config.sessionMaxAgeMs = options.lifetime;
+  const profile: Pick<Profile, "active" | "learning_group_id" | "avatar" | "position"> = profileFields();
   const state = {
     refreshes: 0, exchanges: 0, userinfos: 0, currentRefresh: "", sequence: 0,
     subject, name: "Demo Employee", revoked: [] as string[], issued: [] as string[],
+    profile,
     calls: [] as { path: string; body?: Record<string, string> }[],
     beforeRefresh: undefined as undefined | (() => Promise<Response | void>),
     afterRefresh: undefined as undefined | (() => Promise<Response | void>),
@@ -82,7 +85,7 @@ function fixture(options: { refresh?: boolean; lifetime?: number } = {}) {
     return Response.json({
       _id: state.subject, name: state.name, email: "fixture-private@example.com",
       employee_id: "fixture-employee", phone_number: "fixture-private-phone",
-      ...profileFields(), is_developer: false, groups: "EMPLOYEE",
+      ...state.profile, is_developer: false, groups: "EMPLOYEE",
     });
   };
   const oauth = createOAuthClient(config, { fetch: fetcher, key, now: () => time });
@@ -108,7 +111,14 @@ test("automatic refresh extends access but not local deadline and updates profil
   const before = (await f.agent.get("/api/session").expect(200)).body.session;
   f.advance(300_000);
   f.state.name = "Updated Employee";
-  await f.agent.get("/api/me").expect(200).expect(r => assert.equal(r.body.name, "Updated Employee"));
+  f.state.profile.learning_group_id = null;
+  f.state.profile.position = null;
+  await f.agent.get("/api/me").expect(200).expect(r => {
+    assert.equal(r.body.name, "Updated Employee");
+    assert.equal(r.body.active, true);
+    assert.equal(r.body.learning_group_id, null);
+    assert.equal(r.body.position, null);
+  });
   const after = (await f.agent.get("/api/session").expect(200)).body.session;
   assert.equal(f.state.refreshes, 1);
   assert.equal(after.refreshCount, 1);
@@ -128,6 +138,8 @@ test("every private request fetches fresh profile without early rotation or cook
   f.advance(280_000);
   const response = await f.agent.get("/api/me").expect(200);
   assert.equal(response.body.name, "New profile");
+  assert.equal(response.body.active, true);
+  assert.equal(response.body.learning_group_id, 42);
   assert.equal(response.body.avatar, profileFields().avatar);
   assert.deepEqual(response.body.position, profileFields().position);
   assert.equal(response.headers["set-cookie"], undefined);
@@ -143,6 +155,8 @@ test("JSON refresh and logout retain the cookie until logout, require CSRF and e
   await f.agent.post("/auth/refresh").set("Accept", "application/json").send({}).expect(403);
   const refreshed = await f.agent.post("/auth/refresh").set("Accept", "application/json").send({ csrf }).expect(200);
   assert.equal(refreshed.body.profile.sub, subject);
+  assert.equal(refreshed.body.profile.active, true);
+  assert.equal(refreshed.body.profile.learning_group_id, 42);
   assert.equal(refreshed.body.profile.avatar, profileFields().avatar);
   assert.deepEqual(refreshed.body.profile.position, profileFields().position);
   assert.equal(refreshed.body.session.refreshCount, 1);

@@ -21,6 +21,7 @@ test("preserves provider values, strips unknown keys and owns all nested data", 
   const result = parseProfile(input, subject);
   const { _id, ...expected } = userinfo();
   assert.deepEqual(result, { sub: _id, ...expected });
+  assert.ok(result.position);
   assert.notEqual(result.position, input.position);
   assert.notEqual(result.position.parser, input.position.parser);
   assert.notEqual(result.position.parser.others, input.position.parser.others);
@@ -29,22 +30,20 @@ test("preserves provider values, strips unknown keys and owns all nested data", 
   assert.deepEqual(result.position, expected.position);
 });
 
-test("accepts nulls, empty strings and the backend empty position", () => {
+test("accepts missing assignments as null and preserves inactive profile data", () => {
+  const input = { ...userinfo(), groups: "CUSTOMER", active: false,
+    learning_group_id: null, avatar: null, position: null, name: "", email: "" };
+  const { _id, ...expected } = input;
+  assert.deepEqual(parseProfile(input, subject), { sub: _id, ...expected });
+});
+
+test("accepts a position with a null department ID and preserves a string path verbatim", () => {
   const input = userinfo();
-  input.avatar = null;
-  input.position.text = null;
-  for (const field of Object.keys(input.position.parser)) {
-    if (field !== "others") Reflect.set(input.position.parser, field, "");
+  for (const ids_path of [null, " 001/0042 "]) {
+    const position = { ...input.position, ids_path };
+    assert.deepEqual(parseProfile({ ...input, position }, subject).position, position);
   }
-  input.position.parser.others = [];
-  input.name = "";
-  input.email = "";
-  assert.deepEqual(parseProfile(input, subject).position, input.position);
-  assert.equal(parseProfile(input, subject).avatar, null);
-  input.avatar = "";
-  input.position.text = "";
-  assert.equal(parseProfile(input, subject).avatar, "");
-  assert.equal(parseProfile(input, subject).position.text, "");
+  assert.equal(parseProfile({ ...input, avatar: "" }, subject).avatar, "");
 });
 
 test("rejects missing or mistyped fields at every level", () => {
@@ -56,9 +55,9 @@ test("rejects missing or mistyped fields at every level", () => {
     Reflect.deleteProperty(missing, field);
     reject(missing);
     reject({ ...base, [field]: undefined });
-    reject({ ...base, [field]: 42 });
+    reject({ ...base, [field]: {} });
   }
-  for (const field of ["text", "parser"]) {
+  for (const field of ["text", "ids_path", "parser"]) {
     const position = { ...base.position };
     Reflect.deleteProperty(position, field);
     reject({ ...base, position });
@@ -73,18 +72,28 @@ test("rejects missing or mistyped fields at every level", () => {
       } });
     }
   }
-  reject({ ...base, position: { ...base.position, text: false } });
-  for (const invalid of [null, [], ""]) {
+  for (const invalid of [null, false, "", "   "]) {
+    reject({ ...base, position: { ...base.position, text: invalid } });
+  }
+  for (const invalid of [42, false, ["001/0042"]]) {
+    reject({ ...base, position: { ...base.position, ids_path: invalid } });
+  }
+  for (const invalid of [[], ""]) {
     reject({ ...base, position: invalid });
     reject({ ...base, position: { ...base.position, parser: invalid } });
   }
+  reject({ ...base, position: { ...base.position, parser: null } });
   for (const invalid of ["", [1], ["valid", null], [false], [{}]]) {
     reject({ ...base, position: {
       ...base.position, parser: { ...base.position.parser, others: invalid },
     } });
   }
   reject({ ...base, groups: "DEVELOPER" });
+  reject({ ...base, active: "false" });
   reject({ ...base, is_developer: "false" });
+  for (const invalid of ["42", 4.2, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    reject({ ...base, learning_group_id: invalid });
+  }
 });
 
 test("requires the provider _id to match the verified JWT subject", () => {

@@ -1,6 +1,7 @@
 ﻿import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mobileProvider } from './mobile-provider.js';
+import { profileFields } from './profile-fixture.js';
 const post = (origin: string, body: unknown) => fetch(origin + '/api/mobile/auth/session', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 });
@@ -8,6 +9,9 @@ for (const mode of ['mobile', 'both'] as const) test(`real RSA/JWKS HTTP handoff
   const f = await mobileProvider(mode); t.after(f.close);
   const input = await f.handoff(); const first = await post(f.origin, input); assert.equal(first.status, 200);
   const session = await first.json(); assert.equal(session.profile.sub, f.subject);
+  assert.equal(session.profile.active, true);
+  assert.equal(session.profile.learning_group_id, 42);
+  assert.deepEqual(session.profile.position, profileFields().position);
   assert.deepEqual(await (await post(f.origin, input)).json(), session); assert.equal(f.refreshes(), 1);
   const privateResult = await fetch(f.origin + '/api/mobile/private/example', { headers: { Authorization: `Bearer ${session.sessionKey}` } });
   assert.equal(privateResult.status, 200);
@@ -24,7 +28,12 @@ for (const mode of ['mobile', 'both'] as const) test(`real RSA/JWKS HTTP handoff
   assert.equal(f.refreshes(), 1);
   f.advance(301_000);
   const results = await Promise.all(Array.from({ length: 6 }, () => fetch(f.origin + '/api/mobile/me', { headers: { Authorization: `Bearer ${session.sessionKey}` } })));
-  for (const result of results) { assert.equal(result.status, 200); const data = await result.json(); assert.equal(data.expiresAt, session.expiresAt); }
+  for (const result of results) {
+    assert.equal(result.status, 200);
+    const data = await result.json();
+    assert.equal(data.expiresAt, session.expiresAt);
+    assert.deepEqual(data.profile, session.profile);
+  }
   assert.equal(f.refreshes(), 2);
   const logout = await fetch(f.origin + '/api/mobile/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${session.sessionKey}` } });
   assert.equal(logout.status, 200); assert.equal((await logout.json()).revokeConfirmed, true);
