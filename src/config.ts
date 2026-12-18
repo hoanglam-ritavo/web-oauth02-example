@@ -1,3 +1,5 @@
+import { isIPv4 } from "node:net";
+
 interface CommonConfig {
   port: number; host: string; apiUrl: string; mobile: MobileSettings;
 }
@@ -5,12 +7,27 @@ export interface MobileSettings {
   enabled: boolean; clientId: string; sessionMaxAgeMs: number; maxSessions: number; maxHandoffs: number;
 }
 interface BrowserSettings {
+  webViewEnabled: boolean;
   sessionMaxAgeMs: number; appUrl: string; portalUrl: string; clientId: string;
   clientSecret: string; maxSessionEntries: number; callbackUrl: string; secureCookie: boolean;
 }
 export type WebConfig = CommonConfig & BrowserSettings & { mode: 'web' | 'both' };
 export type MobileConfig = CommonConfig & { mode: 'mobile' };
 export type Config = WebConfig | MobileConfig;
+
+// Keep ordinary browser origins independent of the stricter native WebView policy.
+function acceptsWebViewOrigin(raw: string, origin: string, nodeEnv?: string): boolean {
+  const url = new URL(origin);
+  if (/[\s\\]/u.test(raw) || origin.length + "/sso/mobile/callback".length > 2048) return false;
+  if (url.protocol === "https:")
+    return !url.port && /^https:\/\/(\[[\da-f:.]+\]|[^/:@%[\]?#]+)(?::443)?\/?$/i.test(raw);
+
+  // Compare raw host before accepting any URL parser normalization of numeric IPs.
+  const host = /^http:\/\/(localhost|\[::1\]|[\d.]+)(?::[1-9]\d{0,4})?\/?$/i.exec(raw)?.[1]?.toLowerCase();
+  if (nodeEnv !== "development" || !host || host !== url.hostname) return false;
+  return ["localhost", "127.0.0.1", "[::1]"].includes(host) ||
+    (isIPv4(host) && /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(host));
+}
 
 export function readConfig(env: NodeJS.ProcessEnv): Config {
   if (env.NODE_ENV === "production")
@@ -107,6 +124,8 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
   if (mobile.enabled && mobile.clientId === clientId) throw new Error('Mobile and browser client IDs must differ.');
   const appUrl = origin('APP_BASE_URL', 'http://localhost:3003');
   return { ...common, mode, clientId, clientSecret: secret('RITA_CLIENT_SECRET'),
+    webViewEnabled: /^[!-~]{1,256}$/.test(clientId) &&
+      acceptsWebViewOrigin(env.APP_BASE_URL ?? appUrl, appUrl, env.NODE_ENV),
     appUrl, portalUrl: origin('RITA_PORTAL_URL', 'http://localhost:3000'),
     callbackUrl: appUrl + '/auth/callback', secureCookie: appUrl.startsWith('https:'),
     sessionMaxAgeMs: hours('SESSION_MAX_AGE_HOURS'),

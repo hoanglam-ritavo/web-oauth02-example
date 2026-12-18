@@ -24,6 +24,22 @@ See [startup commands and legacy compatibility](README.md#separate-mobile-proces
 - OAuthClient performs server-to-server token/userinfo/revoke requests and RS256/JWKS validation.
 - The SPA bootstraps through /api/session, then loads /api/me; profile is not embedded in HTML.
 
+## WebView receipt
+
+In web and both modes, [the WebView router](src/webview/routes.ts) owns `/sso/mobile` before browser
+session middleware and SPA fallback. The web client ID and configured origin determine the authorization
+request. The [inline pages](src/webview/page.ts) load no SPA assets. Rita ID Mobile supplies the project ID
+and performs authorization with its own session.
+
+[WebViewAttempts](src/webview/attempts.ts) stores at most 128 attempts per process, indexed by SHA-256 of
+a separate random cookie. Each entry binds state, the PKCE verifier, client ID, callback and a ten-minute
+deadline. A new start with the same cookie replaces the entry. Start prunes expired entries and callback
+checks expiry on access. Successful validation deletes the entry synchronously before sending HTML.
+Process restart discards pending attempts. Browser and public-client mobile stores are independent.
+
+The [receipt flow](docs/flows/web-flows/04-webview-receipt.md) checks correlation and code syntax only.
+It neither redeems the code nor establishes identity. Keep query strings, cookies and bridge payloads out of logs.
+
 ## Entry and credential ownership
 
 Cookie keys use 32 cryptographically random bytes; raw keys are only sent in HttpOnly cookies.

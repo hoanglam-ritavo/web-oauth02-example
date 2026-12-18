@@ -22,6 +22,12 @@ Set RITA_CLIENT_ID and RITA_CLIENT_SECRET only on the server. APP_BASE_URL must 
 
 The template listens on `127.0.0.1:3003`. Open `http://localhost:3003`; keep the same hostname throughout login. PORT/HOST do not rewrite APP_BASE_URL or the registered callback. The browser receives an HttpOnly cookie, never OAuth credentials. See [web login](flows/web-flows/01-login-and-guard.md).
 
+## Rita ID WebView
+
+Use the web profile and register a second callback on the confidential web client. Follow the
+[WebView setup](flows/web-flows/04-webview-receipt.md) for LAN and HTTPS examples.
+The native public-client profile below serves a separate integration.
+
 ## Mobile profile and device access
 
 Register a separate public mobile client with the same grants/scopes and exact callback `rita-id-app://redirect`. A owns that callback and code exchange; B needs only RITA_MOBILE_CLIENT_ID and provider connectivity, not a browser client secret, portal origin or callback setting.

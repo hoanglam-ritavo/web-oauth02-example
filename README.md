@@ -4,6 +4,10 @@ Static HTML + JavaScript + Axios SPA, served by Express/TypeScript on the same o
 The web branch is a confidential OAuth client. Rita ID issues the OAuth tokens; the example backend keeps them in RAM.
 The browser only holds an opaque HttpOnly cookie. There is no EJS or express-session dependency.
 
+**Rita ID WebView** uses the confidential web client in web or both mode.
+[Phase 1.1 setup and receipt](docs/flows/web-flows/04-webview-receipt.md) covers opening this project from
+Applications, checking the temporary cookie and state, and displaying a test result. This flow ends before token exchange.
+
 **Mobile backend B** can run independently or alongside the browser SPA. It accepts Mobile A's OAuth handoff,
 keeps the replacement tokens server-side and issues an opaque Bearer session key X. Enable it explicitly;
 browser login/cookies/CSRF remain separate and unchanged. See [mobile setup, API and lifecycle](docs/mobile-backend.md).
@@ -12,7 +16,7 @@ For step-by-step setup see [deployment](docs/deployment.md); choose a [web or mo
 
 | Mode | Enabled routes | Credentials |
 | --- | --- | --- |
-| web | SPA, browser auth/private APIs, health | Confidential web client ID and secret |
+| web | SPA, browser auth/private APIs, WebView receipt, health | Confidential web client ID and secret |
 | mobile | /api/mobile and health; no SPA/browser auth | Public mobile client ID, no secret |
 | both | Both branches with separate stores | Both sets; distinct client IDs |
 
@@ -111,6 +115,8 @@ The table below describes web/both routes plus shared health. Mobile endpoints a
 | --- | --- | --- |
 | GET | / and extensionless navigation paths | Static SPA shell, no embedded identity/CSRF |
 | GET | /api/session | 200 `{ authenticated, csrf, session }`; creates anonymous entry when needed |
+| GET | /sso/mobile/start | Set a temporary cookie and ask Rita ID Mobile for authorization via the WebView bridge |
+| GET | /sso/mobile/callback | Check code format, cookie and state once, then render a receipt without creating a session |
 | GET | /auth/login | Bind one state/PKCE attempt and redirect to portal |
 | GET | /auth/callback | Consume attempt, exchange/verify, rotate cookie, redirect to `/?auth=<safe-code>` |
 | GET | /api/me | Guard and fresh userinfo profile |
@@ -123,7 +129,7 @@ Session metadata contains expiry times, canRefresh, scopes, refreshCount, lastRe
 Bootstrap is local metadata, not proof of current provider authorization. Every protected handler uses the guard.
 JSON API errors are `{ error }`: 400 invalid body; 401 not_authenticated; 403 forbidden/invalid_csrf/invalid_origin;
 409 refresh_unavailable; 413 body_too_large; 502 integration_error; 503 temporarily_unavailable/store_full with Retry-After.
-Unknown API/auth/assets return 404, never SPA HTML. Auth/private/bootstrap responses use no-store.
+Unknown API/auth/assets and /sso/mobile paths return 404, never SPA HTML. Auth/private/bootstrap responses use no-store.
 Refresh/logout accept JSON or URL-encoded bodies but always return JSON; old form redirect behavior is removed.
 An injected JSON callback mode is retained for isolated integration tests; the running server uses redirects.
 

@@ -10,6 +10,7 @@ import { OAuthSessions, SessionError } from "./auth/oauth-sessions.js";
 import { createSessionMiddleware } from "./auth/session.js";
 import { createAuthRouter } from "./auth/routes.js";
 import { createPublicRouter } from "./routes/public.js";
+import { createWebViewRouter } from "./webview/routes.js";
 import { createMobileRouter } from "./mobile/routes.js";
 import type { MobileSessions } from "./mobile/mobile-sessions.js";
 
@@ -50,6 +51,8 @@ export function createApp(
     app.use((_req, res) => { res.status(404).json({ error: 'not_found' }); });
     return app;
   }
+  // This handoff owns a separate temporary cookie and never enters the browser SPA.
+  app.use("/sso/mobile", createWebViewRouter(config, now));
   const oauth = options.oauth ?? createOAuthClient(config, { now });
   const sessions = new OAuthSessions(oauth, now, config.maxSessionEntries);
   app.get("/assets/axios.min.js", (_req, res) => {

@@ -15,7 +15,7 @@ const chromePath = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Ap
 const directory = await mkdtemp(join(tmpdir(), 'rita-example-browser-'));
 const keys = await generateKeyPair('RS256');
 const subject = '12345678-1234-4123-8123-123456789012';
-const config = readConfig({ EXAMPLE_MODE: process.env.SMOKE_EXAMPLE_MODE ?? 'web', RITA_MOBILE_CLIENT_ID: 'mobile-client', RITA_CLIENT_ID: 'browser-client', RITA_CLIENT_SECRET: 'browser-secret', SESSION_SECRET: 's'.repeat(40) });
+const config = readConfig({ NODE_ENV: 'development', EXAMPLE_MODE: process.env.SMOKE_EXAMPLE_MODE ?? 'web', RITA_MOBILE_CLIENT_ID: 'mobile-client', RITA_CLIENT_ID: 'browser-client', RITA_CLIENT_SECRET: 'browser-secret', SESSION_SECRET: 's'.repeat(40) });
 let now = Math.floor(Date.now() / 1000) * 1000;
 let refreshes = 0, issued = 0, currentRefresh = '', userinfos = 0, userinfoStatus = 200;
 const secrets = [];
@@ -108,7 +108,40 @@ try {
   assert.equal(beforeCookie.httpOnly, true);
   assert.equal(beforeCookie.sameSite, 'Lax');
   assert.equal(beforeCookie.value.length, 43);
+  // A separate tab models a WebView with an existing browser session.
   const initialUserinfos = userinfos;
+  const initialIssued = issued;
+  const view = await command('Target.createTarget', { url: 'about:blank' });
+  const { sessionId: webview } = await command('Target.attachToTarget', { targetId: view.targetId, flatten: true });
+  await command('Runtime.enable', {}, webview);
+  await command('Page.enable', {}, webview);
+  await command('Page.navigate', { url: origin + '/sso/mobile/start' }, webview);
+  await waitFor('document.querySelector("h1")?.textContent === "Mở dự án từ Rita Võ ID"', webview);
+  await command('Page.addScriptToEvaluateOnNewDocument', {
+    source: 'window.messages = []; window.ReactNativeWebView = {postMessage: data => window.messages.push(data)};',
+  }, webview);
+  await command('Page.reload', {}, webview);
+  await waitFor('window.messages?.length === 1', webview);
+  const [payload] = await evaluate('window.messages', webview);
+  const message = JSON.parse(payload);
+  assert.equal(message.type, 'RITA_OAUTH_AUTHORIZE');
+  assert.equal(message.redirect_uri, origin + '/sso/mobile/callback');
+  assert.equal(await evaluate('document.cookie.includes("webview_attempt")', webview), false);
+  const browserCookies = async () => (await command('Network.getCookies', { urls: [origin] })).cookies;
+  assert.ok((await browserCookies()).some(c => c.name === 'rita_example.webview_attempt' && c.httpOnly));
+  const receipt = new URL(message.redirect_uri);
+  receipt.search = new URLSearchParams({ code: 'ab'.repeat(16), state: message.state }).toString();
+  await command('Page.navigate', { url: receipt.href }, webview);
+  await waitFor('document.querySelector("h1")?.textContent === "Đã nhận callback thử nghiệm"', webview);
+  assert.equal(await evaluate('window.messages.length', webview), 0);
+  assert.equal(await evaluate('document.documentElement.outerHTML.includes(location.search.slice(-43))', webview), false);
+  assert.equal((await browserCookies()).some(c => c.name.endsWith('webview_attempt')), false);
+  assert.equal((await browserCookies()).find(c => c.name === 'rita_example.key')?.value, beforeCookie.value);
+  assert.equal(issued, initialIssued);
+  assert.equal(userinfos, initialUserinfos);
+  await command('Page.reload', {}, webview);
+  await waitFor('document.querySelector("h1")?.textContent.includes("hết hạn")', webview);
+  await command('Target.closeTarget', { targetId: view.targetId });
   await evaluate('document.getElementById("load-profile").click()');
   await waitFor('!document.getElementById("load-profile").disabled');
   assert.equal(userinfos, initialUserinfos + 1);
@@ -180,7 +213,7 @@ try {
   await waitFor('document.querySelector("main")?.dataset.state === "anonymous"');
   assert.equal(await evaluate('document.getElementById("profile").textContent'), '');
   assert.deepEqual(browserErrors, []);
-  console.log('Browser smoke passed: static SPA/deep link/reload, login, profile/private API, automatic/manual refresh, cookie/CSRF, JWKS-compatible tokens, 503 recovery, escaping, no browser token storage, cross-tab logout and 401 UI.');
+  console.log('Browser smoke passed: WebView bridge/receipt/replay, static SPA/deep link/reload, login, profile/private API, automatic/manual refresh, cookie/CSRF, JWKS-compatible tokens, 503 recovery, escaping, no browser token storage, cross-tab logout and 401 UI.');
 
 } finally {
   socket?.close(); chrome.kill(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve));

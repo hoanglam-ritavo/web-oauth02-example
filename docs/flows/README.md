@@ -9,6 +9,7 @@ Choose the flow by the caller's credential, not the process name. Web mode serve
 1. [Login and guard](web-flows/01-login-and-guard.md): browser bootstrap, PKCE callback, cookie rotation and guard.
 2. [Private resource request](web-flows/02-private-resource-request.md): same-origin cookie, fresh identity checks and error handling.
 3. [Refresh and termination](web-flows/03-refresh-and-session-termination.md): automatic/manual refresh, CSRF logout and tab concurrency.
+4. [Rita ID WebView receipt](web-flows/04-webview-receipt.md) covers the confidential client, native bridge and one-time callback check.
 
 ## Mobile flows
 

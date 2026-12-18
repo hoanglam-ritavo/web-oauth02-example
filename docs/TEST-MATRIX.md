@@ -35,6 +35,7 @@ Not executed: native devices/deep links, live Rita ID/HRM, client provisioning, 
 | Area | Evidence | Boundary |
 | --- | --- | --- |
 | Shared OAuth/profile | [OAuth tests](../test/oauth.test.ts), [profile](../test/profile.test.ts), [JWKS recovery](../test/jwks-recovery.test.ts), [lifecycle](../test/lifecycle.test.ts) | Fictional providers exercise token purpose, nullable position and department ID, learning group, active state, refresh uncertainty and concurrency. |
+| WebView | [Route tests](../test/webview.test.ts), [Chrome](../test/browser-smoke.mjs) | Origin and proxy checks, cookie isolation, message shape and escaping, TTL, capacity, replacement, concurrent replay, simulated bridge and receipt without exchange. Real device and TLS checks remain separate. |
 | Web | [App](../test/app.test.ts), [cookie/SPA](../test/cookie-spa.test.ts), [guard](../test/rita-auth.guard.test.ts), [Chrome](../test/browser-smoke.mjs) | Cookie/state/CSRF, safe UI and logout; Chrome runs separately in web and both. |
 | Mobile | [Mobile regressions](../test/mobile.test.ts), [HTTP/RSA](../test/mobile-http.test.ts) | Handoff/replay, accepted identity/client/scope consistency, GET response/POST rejection, refresh/logout and isolation; no original-grant binding proof. |
 | Mode/config/startup | [Environment](../test/environment.test.ts), [startup](../test/startup.test.ts) | web/mobile/both route matrix; source and dist profile startup from unrelated cwd using temporary fictional files. |
