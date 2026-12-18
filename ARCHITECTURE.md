@@ -24,7 +24,7 @@ See [startup commands and legacy compatibility](README.md#separate-mobile-proces
 - OAuthClient performs server-to-server token/userinfo/revoke requests and RS256/JWKS validation.
 - The SPA bootstraps through /api/session, then loads /api/me; profile is not embedded in HTML.
 
-## WebView receipt
+## WebView employee verification
 
 In web and both modes, [the WebView router](src/webview/routes.ts) owns `/sso/mobile` before browser
 session middleware and SPA fallback. The web client ID and configured origin determine the authorization
@@ -37,8 +37,17 @@ deadline. A new start with the same cookie replaces the entry. Start prunes expi
 checks expiry on access. Successful validation deletes the entry synchronously before sending HTML.
 Process restart discards pending attempts. Browser and public-client mobile stores are independent.
 
-The [receipt flow](docs/flows/web-flows/04-webview-receipt.md) checks correlation and code syntax only.
-It neither redeems the code nor establishes identity. Keep query strings, cookies and bridge payloads out of logs.
+The [WebView flow](docs/flows/web-flows/04-webview-receipt.md) stops at a simulated receipt over HTTP.
+For HTTPS the router passes the consumed attempt to `exchangeWebView`. The confidential client checks the
+bound client ID and exact WebView callback, exchanges the code with the stored verifier, verifies the
+signed scopes and correlates userinfo with the JWT subject. Only active employees qualify.
+The browser callback keeps its own redirect URI and session lifecycle.
+
+The WebView adapter requests revocation of any refresh token in a finally block before returning
+the name and masked email. If revocation fails, the page shows only a warning. A lost token response
+may leave an unknown grant at Rita ID. Access tokens can remain valid until expiry. The example
+does not store WebView credentials, create a local session or persist a profile snapshot.
+Keep query strings, cookies, userinfo and bridge payloads out of logs.
 
 ## Entry and credential ownership
 
@@ -78,11 +87,11 @@ Mutation buttons prevent duplicate requests. BroadcastChannel sends only `change
 JWT verification requires RS256, kid, sub, aud, exp, token_use=oauth_access and the expected client audience.
 Userinfo `_id` must match JWT `sub`. The shared profile parser carries `active`, nullable `learning_group_id`,
 and nullable `position` to the web and mobile responses. For a position object it validates `text`, preserves the
-nullable `ids_path` string, and copies the allowlisted parser fields. See the [profile contract](README.md#http-contract).
+nullable `ids_path` string, normalizes an omitted path to null, and copies the allowlisted parser fields. See the [profile contract](README.md#http-contract).
 JWT-purpose separation is a Rita ID contract, not a complete OIDC implementation; issuer/discovery are not added.
 For an established session, JWKS transport/HTTP/JSON/schema outages return 503 without discarding credentials, allowing verification
 to be retried. If refresh has already rotated tokens, the replacement is retained; the old refresh token is never replayed.
-During login callback, token verification failure (including a JWKS outage) instead attempts to revoke any newly received refresh token,
+During the browser login callback, token verification failure (including a JWKS outage) instead attempts to revoke any newly received refresh token,
 creates no new authenticated session and redirects to /?auth=authentication_failed. The new tokens are not retained for retry;
 an existing login remains intact if still valid. Invalid signatures/claims are authentication failures, not recoverable JWKS outages.
 

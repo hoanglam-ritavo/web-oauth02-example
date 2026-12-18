@@ -111,7 +111,8 @@ try {
   // A separate tab models a WebView with an existing browser session.
   const initialUserinfos = userinfos;
   const initialIssued = issued;
-  const view = await command('Target.createTarget', { url: 'about:blank' });
+  // Keep the SPA visible. Refocusing it triggers a session bootstrap that can swallow a click.
+  const view = await command('Target.createTarget', { url: 'about:blank', background: true });
   const { sessionId: webview } = await command('Target.attachToTarget', { targetId: view.targetId, flatten: true });
   await command('Runtime.enable', {}, webview);
   await command('Page.enable', {}, webview);
@@ -142,9 +143,11 @@ try {
   await command('Page.reload', {}, webview);
   await waitFor('document.querySelector("h1")?.textContent.includes("hết hạn")', webview);
   await command('Target.closeTarget', { targetId: view.targetId });
+  await waitFor('!document.hidden && document.querySelector("main")?.dataset.state === "authenticated"');
+  const beforeLoad = userinfos;
   await evaluate('document.getElementById("load-profile").click()');
-  await waitFor('!document.getElementById("load-profile").disabled');
-  assert.equal(userinfos, initialUserinfos + 1);
+  await waitFor('document.getElementById("notice").textContent === "Profile loaded." && !document.getElementById("load-profile").disabled');
+  assert.equal(userinfos, beforeLoad + 1);
   now += 300000;
   await evaluate('document.getElementById("load-private").click()');
   await waitFor('document.getElementById("result").textContent.includes("subject") && !document.getElementById("load-private").disabled');

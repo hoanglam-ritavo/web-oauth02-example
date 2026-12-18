@@ -32,7 +32,7 @@ function parsePosition(position: unknown): Profile["position"] {
   if (
     !record(position) ||
     typeof position.text !== "string" || !position.text.trim() ||
-    (position.ids_path !== null && typeof position.ids_path !== "string") ||
+    (position.ids_path != null && typeof position.ids_path !== "string") ||
     !record(position.parser)
   )
     throw new Error("Invalid userinfo.");
@@ -48,7 +48,7 @@ function parsePosition(position: unknown): Profile["position"] {
   ) as Record<typeof positionCategories[number], string>;
   return {
     text: position.text,
-    ids_path: position.ids_path,
+    ids_path: position.ids_path ?? null,
     parser: { ...parser, others: [...source.others] },
   };
 }

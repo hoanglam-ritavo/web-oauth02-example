@@ -1,11 +1,11 @@
-# Rita ID WebView receipt (Phase 1.1)
+# Rita ID WebView employee verification (Phase 2.1)
 
-[Flow index](../README.md) · [Web profile](../../deployment.md#web-profile) · [Tests](../../../test/webview.test.ts)
+[Flow index](../README.md) · [Web profile](../../deployment.md#web-profile) · [Routes](../../../test/webview.test.ts) · [Identity tests](../../../test/webview-identity.test.ts)
 
 Open the example from **Ứng dụng** in Rita Võ ID Mobile. Express serves both the external backend
-and two standalone pages in the same WebView. This test ends with a receipt. A receipt cannot prove
-who signed in or that Rita ID issued the code. The example skips token exchange, userinfo, profile
-snapshots and application login. Existing web sessions stay unchanged.
+and two standalone pages in the same WebView. HTTPS automatically verifies the employee through
+Rita ID. HTTP development URLs retain the Phase 1.1 simulated receipt. The example creates no
+profile snapshot or application login. Existing web sessions stay unchanged.
 
 ## Isolated LAN setup
 
@@ -53,15 +53,35 @@ Opening the start page in a regular browser displays instructions because the na
 The LAN HTTP exception is specific to this WebView test. For ordinary browser login restore
 the registered loopback origin, or use HTTPS to test both flows together. Remove test URLs after use.
 
-## HTTPS demo
+## HTTPS employee verification
 
 Use a device-trusted HTTPS origin on port 443, for example `https://project.example.test`.
 Set that origin as `APP_BASE_URL`, configure a loopback TLS proxy preserving Host and setting
 `X-Forwarded-Proto: https`, and register both `/auth/callback` and `/sso/mobile/callback`
 on that origin. Set the project start URL to the same origin plus `/sso/mobile/start`.
 Keep query strings, cookies and request headers out of proxy logs. The demo remains single-process
-and rejects `NODE_ENV=production`. HTTPS may deliver a real code. This phase deliberately leaves it
-unredeemed. The receipt reads **Đã nhận callback qua HTTPS**.
+and rejects `NODE_ENV=production`. Keep both callback URLs registered on the same confidential
+client with the authorization code grant and `openid profile email` scopes.
+
+Configure `RITA_API_URL` as the HTTPS base URL of the same isolated Rita ID environment used by
+the app. Only explicit `NODE_ENV=development` permits HTTP to a local API on localhost, 127.0.0.1
+or [::1]. A base path such as `/api` is preserved for all provider requests. An unsupported
+API origin disables HTTPS WebView routes with 404. No additional switch is required.
+
+1. Open the project from Applications and confirm consent if requested. The server consumes
+   the matching attempt before exchanging its code with the PKCE verifier and WebView redirect URI.
+2. The server checks the RS256 JWT against `/.well-known/jwks.json`, including client audience,
+   purpose, expiry and signed scopes. It calls `GET /auth/oauth/userinfo` with that access token.
+   The returned `_id` must equal JWT `sub`. The profile must be an active employee.
+3. If a refresh token was returned, the server calls `POST /auth/oauth/revoke` once, even after
+   verification errors. A successful response acknowledges the request. Access JWTs may remain
+   valid until expiry. The example keeps no tokens for retries or subsequent login.
+4. Expect **Xác thực thành công**, the employee name and a masked email such as
+   `n***@example.test`. The server renders only those display fields. A different employee
+   opening the project starts a new attempt, independent of any previous browser identity.
+
+Token exchange, JWKS, userinfo and revocation each have a ten-second timeout. An exchange timeout
+can leave an unknown grant at Rita ID. Reopen the project for a fresh attempt. Never replay a code.
 
 ## Protocol and failure handling
 
@@ -75,8 +95,11 @@ unredeemed. The receipt reads **Đã nhận callback qua HTTPS**.
   The verifier stays on the server. Rita ID Mobile adds `webview_project_id` and authorizes natively.
 - The same WebView loads `GET /sso/mobile/callback` with exactly one `code` (32 lowercase hex
   characters) and one `state` (43 Base64URL characters). The server checks cookie and state,
-  consumes the attempt and clears its temporary cookie. The receipt contains no raw callback values,
-  profile, redirect or external assets.
+  consumes the attempt and clears its temporary cookie. Both paths finish on the callback page
+  without a redirect, external assets or raw callback values in the response.
+- After successful correlation, the result page uses HTTP 200 so the app can display it inline.
+  Identity rejection and provider outages show separate messages. Unconfirmed refresh revocation
+  takes precedence over other outcomes and hides the profile. No raw provider errors are exposed.
 - Missing, expired, superseded or repeated attempts return 400. Unsupported origins, modes and paths
   return 404. At 128 pending attempts a new visitor receives 503. The native app may show its own
   error screen. Return to Applications to retry. Restarting the example discards all pending attempts.

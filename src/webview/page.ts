@@ -1,4 +1,5 @@
 import type { Response } from "express";
+import type { WebViewIdentity } from "../auth/oauth-client.js";
 import { random } from "../auth/security.js";
 
 const pages = {
@@ -10,9 +11,21 @@ const pages = {
     status: 200, title: "Đã nhận callback thử nghiệm",
     detail: "Cookie và state khớp với lượt mở này. Mã mô phỏng qua HTTP đúng định dạng và không thể đổi lấy token.",
   },
-  https: {
-    status: 200, title: "Đã nhận callback qua HTTPS",
-    detail: "Cookie và state khớp với lượt mở này. Mã nhận được đúng định dạng. Máy chủ chưa đổi mã lấy token.",
+  verified: {
+    status: 200, title: "Xác thực thành công",
+    detail: "Rita Võ ID đã xác nhận danh tính của bạn.",
+  },
+  rejected: {
+    status: 200, title: "Xác thực thất bại",
+    detail: "Không thể xác nhận tài khoản nhân viên. Hãy quay lại mục Ứng dụng và mở lại dự án.",
+  },
+  unavailable: {
+    status: 200, title: "Tạm thời không thể xác thực",
+    detail: "Không thể hoàn tất kết nối với Rita Võ ID. Hãy thử lại sau từ mục Ứng dụng.",
+  },
+  warning: {
+    status: 200, title: "Chưa xác nhận được việc thu hồi quyền truy cập",
+    detail: "Lượt thử đã kết thúc. Dự án chưa tạo phiên đăng nhập. Hãy quay lại mục Ứng dụng.",
   },
   invalid: {
     status: 400, title: "Lượt thử không hợp lệ hoặc đã hết hạn",
@@ -24,9 +37,26 @@ const pages = {
   },
 };
 
-export function renderPage(res: Response, kind: keyof typeof pages, message?: string) {
+type Page = Exclude<keyof typeof pages, "start" | "verified">
+  | { kind: "start"; message: string }
+  | { kind: "verified"; identity: WebViewIdentity };
+
+function escapeText(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+export function renderPage(res: Response, page: Page) {
+  const kind = typeof page === "string" ? page : page.kind;
+  const message = typeof page !== "string" && page.kind === "start" ? page.message : undefined;
+  const profile = typeof page !== "string" && page.kind === "verified" ? `
+    <dl>
+      <dt>Họ và tên</dt><dd>${escapeText(page.identity.name)}</dd>
+      <dt>Email</dt><dd>${escapeText(page.identity.maskedEmail)}</dd>
+    </dl>
+    <strong>● Tài khoản đang hoạt động</strong>` : "";
   const { status, title, detail } = pages[kind];
-  const receipt = kind === "http" || kind === "https";
+  const receipt = kind === "http" || kind === "verified";
   const nonce = random();
   res.set({
     "Referrer-Policy": "no-referrer",
@@ -62,17 +92,23 @@ export function renderPage(res: Response, kind: keyof typeof pages, message?: st
       background: white; border-radius: 20px; box-shadow: 0 12px 32px #16305a0c }
     header { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: .875rem }
     span { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%;
-      color: white; background: ${receipt ? "#087456" : status === 200 ? "#2358a5" : "#ae4616"} }
+      color: white; background: ${receipt ? "#087456" : kind === "start" ? "#2358a5" : "#ae4616"} }
     h1 { margin: 24px 0 12px; font-size: 1.5rem; line-height: 1.3 }
     p { margin: 0; color: #42536a }
+    dl { margin: 20px 0 14px; padding: 16px; border-radius: 12px; background: #f3f6fb }
+    dt { color: #42536a; font-size: .85rem }
+    dd { margin: 0; font-weight: 600; overflow-wrap: anywhere }
+    dd + dt { margin-top: 12px }
+    strong { color: #087456; font-size: .9rem }
     footer { margin-top: 22px; border-top: 1px solid #e2e8f0; padding-top: 16px; font-size: .9rem }
   </style>
 </head>
 <body>
   <main>
-    <header><span aria-hidden="true">${receipt ? "✓" : status === 200 ? "…" : "!"}</span>Rita Võ ID · WebView</header>
+    <header><span aria-hidden="true">${receipt ? "✓" : kind === "start" ? "…" : "!"}</span>Rita Võ ID · WebView</header>
     <h1>${title}</h1>
     <p>${detail}</p>
+    ${profile}
     ${receipt ? "<footer>Thử nghiệm đã kết thúc. Dự án chưa tạo phiên đăng nhập. Bạn có thể quay lại mục Ứng dụng.</footer>" : ""}
   </main>
   ${bridge}

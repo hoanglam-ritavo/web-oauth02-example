@@ -29,6 +29,14 @@ function acceptsWebViewOrigin(raw: string, origin: string, nodeEnv?: string): bo
     (isIPv4(host) && /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(host));
 }
 
+// A real WebView exchange sends a confidential secret to this server-side API.
+function acceptsWebViewApi(raw: string, nodeEnv?: string): boolean {
+  const url = new URL(raw);
+  if (url.protocol === "https:") return true;
+  return nodeEnv === "development" && !/[\s\\]/u.test(raw) &&
+    /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::[1-9]\d{0,4})?(?:\/|$)/i.test(raw);
+}
+
 export function readConfig(env: NodeJS.ProcessEnv): Config {
   if (env.NODE_ENV === "production")
     throw new Error("Demo uses RAM: production is disabled.");
@@ -125,7 +133,8 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
   const appUrl = origin('APP_BASE_URL', 'http://localhost:3003');
   return { ...common, mode, clientId, clientSecret: secret('RITA_CLIENT_SECRET'),
     webViewEnabled: /^[!-~]{1,256}$/.test(clientId) &&
-      acceptsWebViewOrigin(env.APP_BASE_URL ?? appUrl, appUrl, env.NODE_ENV),
+      acceptsWebViewOrigin(env.APP_BASE_URL ?? appUrl, appUrl, env.NODE_ENV) &&
+      (appUrl.startsWith("http:") || acceptsWebViewApi(env.RITA_API_URL ?? common.apiUrl, env.NODE_ENV)),
     appUrl, portalUrl: origin('RITA_PORTAL_URL', 'http://localhost:3000'),
     callbackUrl: appUrl + '/auth/callback', secureCookie: appUrl.startsWith('https:'),
     sessionMaxAgeMs: hours('SESSION_MAX_AGE_HOURS'),

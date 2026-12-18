@@ -4,7 +4,7 @@ import { pkceChallenge, random, same } from "../auth/security.js";
 export const lifetimeMs = 10 * 60_000;
 const capacity = 128;
 
-interface Attempt {
+export interface WebViewAttempt {
   state: string;
   verifier: string;
   clientId: string;
@@ -14,7 +14,7 @@ interface Attempt {
 }
 
 export class WebViewAttempts {
-  private readonly pending = new Map<string, Attempt>();
+  private readonly pending = new Map<string, WebViewAttempt>();
 
   constructor(private readonly now: () => number) {}
 
@@ -48,15 +48,16 @@ export class WebViewAttempts {
   }
 
   // Check and consume synchronously. A mismatch must not cancel another attempt.
-  consume(key: string, state: string): boolean {
+  consume(key: string, state: string): WebViewAttempt | undefined {
     const id = keyHash(key);
     const attempt = this.pending.get(id);
-    if (!attempt) return false;
+    if (!attempt) return;
     if (attempt.expiresAt <= this.now()) {
       this.pending.delete(id);
-      return false;
+      return;
     }
-    if (!same(attempt.state, state)) return false;
-    return this.pending.delete(id);
+    if (!same(attempt.state, state)) return;
+    this.pending.delete(id);
+    return attempt;
   }
 }

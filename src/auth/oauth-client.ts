@@ -1,5 +1,6 @@
-import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
+import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
 import axios, { type AxiosAdapter } from "axios";
+import type { WebViewAttempt } from "../webview/attempts.js";
 import type { Config } from "../config.js";
 import { parseProfile, validSubject, type Profile } from "./profile.js";
 
@@ -8,6 +9,13 @@ export interface Identity { profile: Profile; expiresAt: number }
 export interface TokenSet { accessToken: string; refreshToken?: string; scopes: string[] }
 export interface Authorization extends Identity { tokens: TokenSet }
 export interface VerifiedProof extends Identity { scopes: string[] }
+export interface WebViewIdentity { name: string; maskedEmail: string }
+export interface WebViewOAuthClient {
+  exchangeWebView(code: string, attempt: WebViewAttempt): Promise<WebViewIdentity>;
+}
+export class RevocationUnconfirmedError extends Error {
+  constructor() { super("WebView token cleanup unconfirmed."); }
+}
 export interface MobileOAuthClient extends OAuthClient {
   proof(tokens: TokenSet, expectedSubject?: string): Promise<VerifiedProof>;
 }
@@ -22,6 +30,7 @@ export class ProviderError extends Error {
     super("Rita ID request failed.");
   }
 }
+export class InvalidTokenResponseError extends Error {}
 export class InvalidIdentityError extends Error {
   constructor() { super("Invalid Rita ID identity."); }
 }
@@ -32,7 +41,7 @@ const record = (v: unknown): v is Record<string, unknown> =>
 export function createOAuthClient(config: Config, options: {
   adapter?: AxiosAdapter; key?: JWTVerifyGetKey; now?: () => number; timeoutMs?: number;
   publicClientId?: string;
-} = {}): MobileOAuthClient {
+} = {}): MobileOAuthClient & WebViewOAuthClient {
   const publicClientId = options.publicClientId ?? (config.mode === 'mobile' ? config.mobile.clientId : undefined);
   const clientId = publicClientId ?? (config.mode !== 'mobile' ? config.clientId : '');
   const clientSecret = config.mode !== 'mobile' ? config.clientSecret : undefined;
@@ -69,23 +78,25 @@ export function createOAuthClient(config: Config, options: {
     body: JSON.stringify({ ...body, client_id: clientId,
       ...(publicClientId ? {} : { client_secret: clientSecret }) }),
   });
-  async function token(body: Record<string, string>, rotating = false): Promise<TokenSet> {
-    const data: unknown = await (await post("/auth/oauth/token", body)).json();
+  async function requestTokens(body: Record<string, string>): Promise<unknown> {
+    return (await post("/auth/oauth/token", body)).json();
+  }
+  function parseTokens(data: unknown, rotating = false): TokenSet {
     if (!record(data) || typeof data.access_token !== "string" || !data.access_token ||
         data.token_type !== "Bearer" ||
         (data.refresh_token !== undefined && (typeof data.refresh_token !== "string" || !data.refresh_token)) ||
         (rotating && !data.refresh_token) ||
         (data.scope !== undefined && typeof data.scope !== "string")) {
-      throw new Error("Invalid token response.");
+      throw new InvalidTokenResponseError("Invalid token response.");
     }
     return {
       accessToken: data.access_token, refreshToken: data.refresh_token as string | undefined,
       scopes: typeof data.scope === "string" ? [...new Set(data.scope.split(" ").filter(Boolean))] : [],
     };
   }
-  async function proof(tokens: TokenSet, expectedSubject?: string): Promise<VerifiedProof> {
+  async function proof(tokens: TokenSet, expectedSubject?: string, requiredScopes: string[] = []): Promise<VerifiedProof> {
     // Token purpose is mandatory; Rita ID still does not provide a complete OIDC issuer contract.
-    let payload;
+    let payload: JWTPayload;
     try {
       ({ payload } = await jwtVerify(tokens.accessToken, async (header, token) => {
         if (typeof header.kid !== "string" || !header.kid) throw new InvalidIdentityError();
@@ -110,6 +121,9 @@ export function createOAuthClient(config: Config, options: {
         (expectedSubject !== undefined && payload.sub !== expectedSubject)) {
       throw new InvalidIdentityError();
     }
+    const scopes = typeof payload.scope === "string"
+      ? [...new Set(payload.scope.split(" ").filter(Boolean))].sort() : [];
+    if (!requiredScopes.every(scope => scopes.includes(scope))) throw new InvalidIdentityError();
     let data: unknown;
     try {
       data = await (await send("/auth/oauth/userinfo", {
@@ -126,8 +140,7 @@ export function createOAuthClient(config: Config, options: {
       const profile = parseProfile(data, payload.sub);
       if (payload.exp * 1000 <= now()) throw new InvalidIdentityError();
       if (publicClientId && typeof payload.scope !== "string") throw new InvalidIdentityError();
-      return { profile, expiresAt: payload.exp * 1000,
-        scopes: typeof payload.scope === "string" ? [...new Set<string>((payload.scope as string).split(" ").filter(Boolean))].sort() : [] };
+      return { profile, expiresAt: payload.exp * 1000, scopes };
     } catch { throw new InvalidIdentityError(); }
   }
   async function revoke(refreshToken: string) {
@@ -138,20 +151,52 @@ export function createOAuthClient(config: Config, options: {
     const { profile, expiresAt } = await proof(tokens, expectedSubject);
     return { profile, expiresAt };
   }
+  async function exchangeWebView(code: string, attempt: WebViewAttempt): Promise<WebViewIdentity> {
+    if (config.mode === "mobile" || publicClientId || !config.webViewEnabled || !config.secureCookie ||
+        attempt.clientId !== clientId || attempt.redirectUri !== config.appUrl + "/sso/mobile/callback" ||
+        attempt.expiresAt <= now()) throw new InvalidIdentityError();
+
+    const data = await requestTokens({
+      grant_type: "authorization_code", redirect_uri: attempt.redirectUri,
+      code, code_verifier: attempt.verifier,
+    });
+    // A malformed token response can still contain a usable refresh token.
+    const refresh = record(data) && typeof data.refresh_token === "string" ? data.refresh_token : undefined;
+    try {
+      const tokens = parseTokens(data);
+      const required = ["openid", "profile", "email"];
+      if (record(data) && data.scope !== undefined && !required.every(scope => tokens.scopes.includes(scope)))
+        throw new InvalidIdentityError();
+      const { profile } = await proof(tokens, undefined, required);
+      if (profile.groups !== "EMPLOYEE" || !profile.active || !profile.name.trim())
+        throw new InvalidIdentityError();
+      const email = /^([^@\s]+)@([^@\s]+)$/u.exec(profile.email.trim());
+      if (!email) throw new InvalidIdentityError();
+      const local = Array.from(email[1]!);
+      const maskedEmail = (local.length > 1 ? local[0] : "") + "***@" + email[2];
+      return { name: profile.name.trim(), maskedEmail };
+    } finally {
+      // No token survives this check, even after failure or a disconnected WebView.
+      if (refresh) await revoke(refresh).catch(() => { throw new RevocationUnconfirmedError(); });
+    }
+  }
   return {
+    exchangeWebView,
     async exchange(code, verifier) {
       if (config.mode === 'mobile') throw new Error('Code exchange is not available in mobile mode.');
-      const tokens = await token({
+      const tokens = parseTokens(await requestTokens({
         grant_type: "authorization_code", redirect_uri: config.callbackUrl,
         code, code_verifier: verifier,
-      });
+      }));
       try { return { ...await verify(tokens), tokens }; }
       catch (error) {
         if (tokens.refreshToken) await revoke(tokens.refreshToken).catch(() => undefined);
         throw error;
       }
     },
-    refresh: refreshToken => token({ grant_type: "refresh_token", refresh_token: refreshToken }, true),
+    refresh: async refreshToken => parseTokens(await requestTokens({
+      grant_type: "refresh_token", refresh_token: refreshToken,
+    }), true),
     verify, revoke, proof,
   };
 }

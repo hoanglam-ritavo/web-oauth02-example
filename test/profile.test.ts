@@ -39,6 +39,9 @@ test("accepts missing assignments as null and preserves inactive profile data", 
 
 test("accepts a position with a null department ID and preserves a string path verbatim", () => {
   const input = userinfo();
+  const omitted = { ...input.position };
+  Reflect.deleteProperty(omitted, "ids_path");
+  assert.deepEqual(parseProfile({ ...input, position: omitted }, subject).position, { ...omitted, ids_path: null });
   for (const ids_path of [null, " 001/0042 "]) {
     const position = { ...input.position, ids_path };
     assert.deepEqual(parseProfile({ ...input, position }, subject).position, position);
@@ -57,7 +60,7 @@ test("rejects missing or mistyped fields at every level", () => {
     reject({ ...base, [field]: undefined });
     reject({ ...base, [field]: {} });
   }
-  for (const field of ["text", "ids_path", "parser"]) {
+  for (const field of ["text", "parser"]) {
     const position = { ...base.position };
     Reflect.deleteProperty(position, field);
     reject({ ...base, position });

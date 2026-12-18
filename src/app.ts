@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Config } from "./config.js";
-import { createOAuthClient, type OAuthClient } from "./auth/oauth-client.js";
+import { createOAuthClient, type OAuthClient, type WebViewOAuthClient } from "./auth/oauth-client.js";
 import { OAuthSessions, SessionError } from "./auth/oauth-sessions.js";
 import { createSessionMiddleware } from "./auth/session.js";
 import { createAuthRouter } from "./auth/routes.js";
@@ -17,7 +17,7 @@ import type { MobileSessions } from "./mobile/mobile-sessions.js";
 export function createApp(
   config: Config,
   options: {
-    oauth?: OAuthClient;
+    oauth?: OAuthClient & Partial<WebViewOAuthClient>;
     now?: () => number;
     callbackResponse?: "redirect" | "json";
     mobileSessions?: MobileSessions;
@@ -52,8 +52,8 @@ export function createApp(
     return app;
   }
   // This handoff owns a separate temporary cookie and never enters the browser SPA.
-  app.use("/sso/mobile", createWebViewRouter(config, now));
   const oauth = options.oauth ?? createOAuthClient(config, { now });
+  app.use("/sso/mobile", createWebViewRouter(config, now, oauth));
   const sessions = new OAuthSessions(oauth, now, config.maxSessionEntries);
   app.get("/assets/axios.min.js", (_req, res) => {
     const bundled = fileURLToPath(

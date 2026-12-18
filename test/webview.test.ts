@@ -22,7 +22,16 @@ function fixture(overrides: NodeJS.ProcessEnv = {}) {
   const config = readWebConfig({ ...env, ...overrides });
   const app = createApp(config, {
     now: () => now,
-    oauth: { exchange: unused, refresh: unused, revoke: unused, verify: unused },
+    oauth: {
+      exchange: unused, refresh: unused, revoke: unused, verify: unused,
+      async exchangeWebView(input, attempt) {
+        calls++;
+        assert.equal(input, code);
+        assert.equal(attempt.clientId, config.clientId);
+        assert.equal(attempt.redirectUri, config.appUrl + callback);
+        return { name: "Demo", maskedEmail: "d***@example.test" };
+      },
+    },
   });
   const get = (path: string) => {
     const req = request(app).get(path).set("Host", new URL(config.appUrl).host);
@@ -84,7 +93,7 @@ test("LAN start matches the native bridge contract and receipt never creates a l
 test("HTTPS in both uses the web client and Secure cookie behind the loopback proxy", async () => {
   const { begin, get, app, calls } = fixture({
     EXAMPLE_MODE: "both", RITA_MOBILE_CLIENT_ID: "mobile-client", NODE_ENV: "test",
-    APP_BASE_URL: "https://demo.example.test:443",
+    APP_BASE_URL: "https://demo.example.test:443", RITA_API_URL: "https://id.example.test/api",
   });
   await request(app).get(start).set("Host", "demo.example.test").expect(404);
   const { key, message, response, state } = await begin();
@@ -94,9 +103,18 @@ test("HTTPS in both uses the web client and Secure cookie behind the loopback pr
   assert.equal(message.redirect_uri, "https://demo.example.test" + callback);
   await get(query(state)).set("Cookie", key.replace("__Host-", "")).expect(400);
   const receipt = await get(query(state)).set("Cookie", key).expect(200);
-  assert.match(receipt.text, /callback qua HTTPS/);
+  assert.match(receipt.text, /Xác thực thành công/);
   assert.match(String(receipt.headers["set-cookie"]), /__Host-rita_example\.webview_attempt=;.*Secure/);
-  assert.equal(calls(), 0);
+  assert.equal(calls(), 1);
+});
+
+test("HTTPS exchange requires an HTTPS API or explicit development loopback", async () => {
+  const APP_BASE_URL = "https://demo.example.test";
+  for (const RITA_API_URL of ["http://172.20.1.2/api", "http://example.test", "http://127.1", "http://localhost.example.test"])
+    await fixture({ APP_BASE_URL, RITA_API_URL }).get(start).expect(404);
+  for (const NODE_ENV of ["test", undefined])
+    await fixture({ APP_BASE_URL, NODE_ENV }).get(start).expect(404);
+  await fixture({ APP_BASE_URL, RITA_API_URL: "http://[::1]:4000/api" }).get(start).expect(200);
 });
 
 test("callback rejects pollution, foreign cookies and unknown states without consuming a valid attempt", async () => {

@@ -24,8 +24,10 @@ The template listens on `127.0.0.1:3003`. Open `http://localhost:3003`; keep the
 
 ## Rita ID WebView
 
-Use the web profile and register a second callback on the confidential web client. Follow the
-[WebView setup](flows/web-flows/04-webview-receipt.md) for LAN and HTTPS examples.
+Register `/sso/mobile/callback` as a second callback on the confidential web client.
+An HTTPS web profile enables employee verification automatically. Use an HTTPS Rita ID API, or
+HTTP loopback in isolated development. LAN HTTP WebView URLs only test callback delivery.
+See the [WebView setup](flows/web-flows/04-webview-receipt.md) for exact origins and failure handling.
 The native public-client profile below serves a separate integration.
 
 ## Mobile profile and device access

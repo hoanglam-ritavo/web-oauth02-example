@@ -5,8 +5,10 @@ The web branch is a confidential OAuth client. Rita ID issues the OAuth tokens; 
 The browser only holds an opaque HttpOnly cookie. There is no EJS or express-session dependency.
 
 **Rita ID WebView** uses the confidential web client in web or both mode.
-[Phase 1.1 setup and receipt](docs/flows/web-flows/04-webview-receipt.md) covers opening this project from
-Applications, checking the temporary cookie and state, and displaying a test result. This flow ends before token exchange.
+[Phase 2.1 setup](docs/flows/web-flows/04-webview-receipt.md) covers opening this project from
+Applications. HTTPS automatically verifies the employee, requests revocation of any issued refresh
+token and shows the name and masked email. HTTP development URLs still show only the simulated receipt.
+Neither path creates an application session.
 
 **Mobile backend B** can run independently or alongside the browser SPA. It accepts Mobile A's OAuth handoff,
 keeps the replacement tokens server-side and issues an opaque Bearer session key X. Enable it explicitly;
@@ -16,7 +18,7 @@ For step-by-step setup see [deployment](docs/deployment.md); choose a [web or mo
 
 | Mode | Enabled routes | Credentials |
 | --- | --- | --- |
-| web | SPA, browser auth/private APIs, WebView receipt, health | Confidential web client ID and secret |
+| web | SPA, browser auth/private APIs, WebView identity check, health | Confidential web client ID and secret |
 | mobile | /api/mobile and health; no SPA/browser auth | Public mobile client ID, no secret |
 | both | Both branches with separate stores | Both sets; distinct client IDs |
 
@@ -116,7 +118,7 @@ The table below describes web/both routes plus shared health. Mobile endpoints a
 | GET | / and extensionless navigation paths | Static SPA shell, no embedded identity/CSRF |
 | GET | /api/session | 200 `{ authenticated, csrf, session }`; creates anonymous entry when needed |
 | GET | /sso/mobile/start | Set a temporary cookie and ask Rita ID Mobile for authorization via the WebView bridge |
-| GET | /sso/mobile/callback | Check code format, cookie and state once, then render a receipt without creating a session |
+| GET | /sso/mobile/callback | Consume the attempt once. Verify the employee on HTTPS or show an HTTP test receipt |
 | GET | /auth/login | Bind one state/PKCE attempt and redirect to portal |
 | GET | /auth/callback | Consume attempt, exchange/verify, rotate cookie, redirect to `/?auth=<safe-code>` |
 | GET | /api/me | Guard and fresh userinfo profile |
@@ -138,12 +140,12 @@ They are `_id`, `name`, `email`, `employee_id`, `phone_number`, `active`, `is_de
 `groups`, `learning_group_id`, `avatar` and `position`. `_id` must match the verified JWT subject and is exposed as `sub`.
 `active` is a boolean profile field. `learning_group_id` is an integer or null.
 `avatar`, `employee_id` and `phone_number` are strings or null.
-`position` is null when unavailable. A position object includes nonblank `text`, required `ids_path`
-(a string or null) and `parser`. The parser has string categories
+`position` is null when unavailable. A position object includes nonblank `text`, optional `ids_path`
+(a string or null) and `parser`. Missing `ids_path` is normalized to null. The parser has string categories
 `group`, `company`, `department`, `board`, `region`, `store`, `warehouse`, `factory`,
 `workshop`, `showroom`, `center`, `cafe`, plus `others` (an array of strings).
 Empty categories are empty strings. The example preserves the department ID path verbatim,
-copies the parser values, strips unknown fields at every level and rejects missing or mistyped fields.
+copies the parser values, strips unknown fields at every level and rejects missing required fields and mistyped values.
 OAuth profiles accept `EMPLOYEE`, `CUSTOMER` and `ENTERPRISE`; `DEVELOPER` is excluded by the
 backend OAuth eligibility policy. `/api/me`, refresh, JSON callback and mobile profile responses
 use the same profile shape. A provider 503 follows the existing temporary-failure path.
@@ -169,8 +171,8 @@ Set CHROME_PATH if Chrome is not at its default Windows path. The script prints 
 Build serves only static public assets and the bundled Axios script; it does not depend on the working directory.
 
 Upgrade backend first, then portal if required, then restart this example. Confirm the backend schema includes
-`res_users.department_id` and that `userinfo` returns `ids_path` on every position object, including a null value
-when the department ID is unassigned. Access tokens missing `token_use` are rejected;
+`res_users.department_id` and that `userinfo` supplies a string path when assigned.
+The provider may omit `ids_path` or return null for an unassigned ID. Access tokens missing `token_use` are rejected;
 valid Rita ID refresh tokens can obtain new-purpose tokens, otherwise users sign in again.
 Deploying this example invalidates the old RAM sessions and cookie format. Do not roll back to an unsafe token boundary.
 
