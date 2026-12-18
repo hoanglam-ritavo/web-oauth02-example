@@ -12,6 +12,7 @@ import { createAuthRouter } from "./auth/routes.js";
 import { createPublicRouter } from "./routes/public.js";
 import { createWebViewRouter } from "./webview/routes.js";
 import { createMobileRouter } from "./mobile/routes.js";
+import type { EmployeeSnapshots } from "./snapshots/types.js";
 import type { MobileSessions } from "./mobile/mobile-sessions.js";
 
 export function createApp(
@@ -21,6 +22,7 @@ export function createApp(
     now?: () => number;
     callbackResponse?: "redirect" | "json";
     mobileSessions?: MobileSessions;
+    snapshots?: EmployeeSnapshots;
   } = {},
 ) {
   const app = express();
@@ -53,7 +55,7 @@ export function createApp(
   }
   // This handoff owns a separate temporary cookie and never enters the browser SPA.
   const oauth = options.oauth ?? createOAuthClient(config, { now });
-  app.use("/sso/mobile", createWebViewRouter(config, now, oauth));
+  app.use("/sso/mobile", createWebViewRouter(config, now, oauth, options.snapshots));
   const sessions = new OAuthSessions(oauth, now, config.maxSessionEntries);
   app.get("/assets/axios.min.js", (_req, res) => {
     const bundled = fileURLToPath(

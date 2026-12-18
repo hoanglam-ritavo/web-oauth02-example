@@ -1,4 +1,6 @@
 import { isIPv4 } from "node:net";
+import { resolve } from "node:path";
+import { projectRoot } from "./environment.js";
 
 interface CommonConfig {
   port: number; host: string; apiUrl: string; mobile: MobileSettings;
@@ -6,8 +8,15 @@ interface CommonConfig {
 export interface MobileSettings {
   enabled: boolean; clientId: string; sessionMaxAgeMs: number; maxSessions: number; maxHandoffs: number;
 }
+export interface WebViewSessionSettings {
+  accessMs: number;
+  refreshMs: number;
+  capacity: number;
+}
 interface BrowserSettings {
+  webViewSession?: WebViewSessionSettings;
   webViewEnabled: boolean;
+  snapshotDbPath?: string;
   sessionMaxAgeMs: number; appUrl: string; portalUrl: string; clientId: string;
   clientSecret: string; maxSessionEntries: number; callbackUrl: string; secureCookie: boolean;
 }
@@ -35,6 +44,49 @@ function acceptsWebViewApi(raw: string, nodeEnv?: string): boolean {
   if (url.protocol === "https:") return true;
   return nodeEnv === "development" && !/[\s\\]/u.test(raw) &&
     /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::[1-9]\d{0,4})?(?:\/|$)/i.test(raw);
+}
+
+function disabledReason(env: NodeJS.ProcessEnv, clientId: string, appUrl: string, apiUrl: string) {
+  if (!/^[!-~]{1,256}$/.test(clientId)) return "Check RITA_CLIENT_ID format.";
+  if (appUrl.startsWith("http:") && env.NODE_ENV !== "development")
+    return "HTTP requires NODE_ENV=development.";
+  if (!acceptsWebViewOrigin(env.APP_BASE_URL ?? appUrl, appUrl, env.NODE_ENV))
+    return "Check the allowed APP_BASE_URL host, scheme and port.";
+  if (appUrl.startsWith("https:") && !acceptsWebViewApi(env.RITA_API_URL ?? apiUrl, env.NODE_ENV))
+    return "Check RITA_API_URL for HTTPS WebView.";
+}
+
+export function webViewStartup(config: Config, env: NodeJS.ProcessEnv) {
+  const warnings: string[] = [];
+  const details: string[] = [];
+  if (config.mode === "mobile") return { warnings, details };
+  const { appUrl, host, port, clientId, apiUrl, secureCookie, webViewSession } = config;
+  const origin = new URL(appUrl);
+  if (origin.hostname === "0.0.0.0")
+    warnings.push("Use a reachable host in APP_BASE_URL. 0.0.0.0 is a listener address.");
+  if (!secureCookie) {
+    const loopback = (value: string) => ["localhost", "127.0.0.1", "::1", "[::1]"].includes(value.toLowerCase());
+    if (host !== "0.0.0.0" && host !== "::" &&
+        (loopback(host) !== loopback(origin.hostname) ||
+          (isIPv4(host) && isIPv4(origin.hostname) && host !== origin.hostname))) {
+      warnings.push("HOST and APP_BASE_URL differ. For direct LAN HTTP use the same LAN IP in both.");
+    }
+    if (port !== Number(origin.port || 80))
+      warnings.push("PORT differs from APP_BASE_URL. Check the port for direct HTTP.");
+    if (env.WEBVIEW_LOCAL_SESSION_ENABLED === "true")
+      warnings.push("WEBVIEW_LOCAL_SESSION_ENABLED requires HTTPS. HTTP supports simulation only.");
+  }
+  const reason = disabledReason(env, clientId, appUrl, apiUrl);
+  if (reason) warnings.push("WebView disabled. " + reason);
+  if (env.NODE_ENV === "development") {
+    details.push("Public origin " + appUrl);
+    if (!reason) {
+      const mode = !secureCookie ? "HTTP simulation" : webViewSession ? "HTTPS local session" : "HTTPS verification";
+      details.push("WebView enabled (" + mode + ")", "Start " + appUrl + "/sso/mobile/start",
+        "Callback " + appUrl + "/sso/mobile/callback");
+    }
+  }
+  return { warnings, details };
 }
 
 export function readConfig(env: NodeJS.ProcessEnv): Config {
@@ -131,10 +183,27 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
   const clientId = secret('RITA_CLIENT_ID');
   if (mobile.enabled && mobile.clientId === clientId) throw new Error('Mobile and browser client IDs must differ.');
   const appUrl = origin('APP_BASE_URL', 'http://localhost:3003');
+  const webViewEnabled = !disabledReason(env, clientId, appUrl, common.apiUrl);
+  const enabled = env.WEBVIEW_LOCAL_SESSION_ENABLED ?? "false";
+  if (enabled !== "true" && enabled !== "false")
+    throw new Error("WEBVIEW_LOCAL_SESSION_ENABLED must be true or false.");
+  let webViewSession: WebViewSessionSettings | undefined;
+  let snapshotDbPath: string | undefined;
+  if (webViewEnabled && appUrl.startsWith("https:")) {
+    const filename = env.WEBVIEW_SNAPSHOT_DB_PATH ?? "./data/webview-snapshots.sqlite";
+    if (!filename.trim() || filename.trim() === ":memory:" || filename.includes("\0"))
+      throw new Error("WEBVIEW_SNAPSHOT_DB_PATH must point to a local file.");
+    snapshotDbPath = resolve(projectRoot, filename);
+    if (enabled === "true") {
+      const access = positive("WEBVIEW_ACCESS_TOKEN_TTL_SECONDS", 900);
+      const refresh = positive("WEBVIEW_REFRESH_TOKEN_TTL_SECONDS", 28800);
+      if (access >= refresh || refresh > 86400) throw new Error("Invalid WebView session lifetimes.");
+      webViewSession = { accessMs: access * 1000, refreshMs: refresh * 1000,
+        capacity: positive("WEBVIEW_MAX_SESSION_ENTRIES", 1000) };
+    }
+  }
   return { ...common, mode, clientId, clientSecret: secret('RITA_CLIENT_SECRET'),
-    webViewEnabled: /^[!-~]{1,256}$/.test(clientId) &&
-      acceptsWebViewOrigin(env.APP_BASE_URL ?? appUrl, appUrl, env.NODE_ENV) &&
-      (appUrl.startsWith("http:") || acceptsWebViewApi(env.RITA_API_URL ?? common.apiUrl, env.NODE_ENV)),
+    webViewEnabled, snapshotDbPath, webViewSession,
     appUrl, portalUrl: origin('RITA_PORTAL_URL', 'http://localhost:3000'),
     callbackUrl: appUrl + '/auth/callback', secureCookie: appUrl.startsWith('https:'),
     sessionMaxAgeMs: hours('SESSION_MAX_AGE_HOURS'),

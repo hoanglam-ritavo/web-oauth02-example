@@ -34,7 +34,9 @@ and performs authorization with its own session.
 [WebViewAttempts](src/webview/attempts.ts) stores at most 128 attempts per process, indexed by SHA-256 of
 a separate random cookie. Each entry binds state, the PKCE verifier, client ID, callback and a ten-minute
 deadline. A new start with the same cookie replaces the entry. Start prunes expired entries and callback
-checks expiry on access. Successful validation deletes the entry synchronously before sending HTML.
+checks expiry on access. Validation claims the attempt synchronously. In local session mode the claim stays
+in the map through exchange so a replacement start can invalidate an in-flight callback.
+Completion checks the claim and expiry again before writing the snapshot or cookies.
 Process restart discards pending attempts. Browser and public-client mobile stores are independent.
 
 The [WebView flow](docs/flows/web-flows/04-webview-receipt.md) stops at a simulated receipt over HTTP.
@@ -44,10 +46,42 @@ signed scopes and correlates userinfo with the JWT subject. Only active employee
 The browser callback keeps its own redirect URI and session lifecycle.
 
 The WebView adapter requests revocation of any refresh token in a finally block before returning
-the name and masked email. If revocation fails, the page shows only a warning. A lost token response
-may leave an unknown grant at Rita ID. Access tokens can remain valid until expiry. The example
-does not store WebView credentials, create a local session or persist a profile snapshot.
-Keep query strings, cookies, userinfo and bridge payloads out of logs.
+a verified employee projection to the callback. Failed verification or unconfirmed revocation skips
+persistence and hides the profile. A lost token response may leave an unknown grant at Rita ID.
+Access tokens can remain valid until expiry. Keep query strings, cookies, userinfo and bridge payloads out of logs.
+
+## WebView employee snapshots
+
+Only the HTTPS WebView path in web/both uses [SQLite](src/snapshots/database.ts). The server
+opens the file and checks [schema v1](src/snapshots/schema.ts) before listening. It closes the
+connection when HTTP shutdown completes. Tests inject a store using a dedicated temporary database.
+The [service](src/snapshots/employee-profile.service.ts) uses one synchronous BEGIN IMMEDIATE
+transaction per callback. The [repository](src/snapshots/employee-profile.repository.ts) looks up
+the verified JWT subject, inserts a local UUID once and preserves it across updates. The three
+internal outcomes are `created`, `updated` and `unchanged`. All record the last successful sync.
+No network work runs inside the transaction. SQLite waits up to three seconds for locks, which can
+block the demo process. A failed write rolls back and the callback returns a safe inline error.
+
+Only the name and masked email reach the default success renderer.
+The [stored fields](docs/flows/web-flows/04-webview-receipt.md#employee-snapshots) contain no OAuth
+credentials. Existing browser and mobile sessions remain independent.
+
+## Local WebView sessions
+
+When enabled, the [callback](src/webview/routes.ts) takes the committed snapshot UUID and the
+launch marker from the pending attempt. It issues a separate local pair before a fixed 303.
+The [session service](src/webview-session/session-service.ts) stores SHA-256 hashes of opaque
+credentials in a bounded process-local [store](src/webview-session/session-store.ts). Lookup by
+launch marker always requires the matching refresh cookie. Protected reads also need the current
+access cookie. Used refresh hashes detect replay through the absolute deadline. Refresh and
+protected reads check the current local snapshot synchronously. Inactive or missing rows end the
+session. Upstream changes are discovered on the next successful verification.
+
+The [routes](src/webview-session/routes.ts) reject bearer credentials and rely on a separate
+CSRF token and exact Origin for mutations. The [standalone client](src/public/webview/app.js)
+keeps the CSRF value in memory. Its launch marker in sessionStorage prevents a previous page
+using the next user's cookies. Keep this origin dedicated to trusted application code.
+See [session lifecycle and failure cases](docs/flows/web-flows/04-webview-receipt.md#local-webview-session).
 
 ## Entry and credential ownership
 
@@ -105,7 +139,7 @@ OAuth client/scopes, not the OAuth session revocation state or live HRM. Fields 
 Production is intentionally disabled. Restart loses tokens, attempts and callback coordination. Timers cannot revoke while the
 process is down. Multiple workers are unsupported. A future persistent implementation must store all entry state with atomic
 replacement/version checks and cross-instance coordination, not just the token pair. Ambiguous provider rotation cannot be made
-atomic with a separate storage system; some failures must still require login. No Redis/database adapter is included here.
+atomic with a separate storage system; some failures must still require login. SQLite persists employee snapshots only. Session persistence remains outside this demo.
 
 ## Optional mobile backend B
 

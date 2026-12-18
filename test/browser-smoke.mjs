@@ -11,6 +11,8 @@ import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { createApp } from '../dist/app.js';
 import { readConfig } from '../dist/config.js';
 
+import { checkWebViewSession } from './webview-browser.mjs';
+
 const chromePath = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const directory = await mkdtemp(join(tmpdir(), 'rita-example-browser-'));
 const keys = await generateKeyPair('RS256');
@@ -142,6 +144,7 @@ try {
   assert.equal(userinfos, initialUserinfos);
   await command('Page.reload', {}, webview);
   await waitFor('document.querySelector("h1")?.textContent.includes("hết hạn")', webview);
+  await checkWebViewSession({ command, evaluate, waitFor, webview });
   await command('Target.closeTarget', { targetId: view.targetId });
   await waitFor('!document.hidden && document.querySelector("main")?.dataset.state === "authenticated"');
   const beforeLoad = userinfos;

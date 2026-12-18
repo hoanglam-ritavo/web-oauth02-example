@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app.js";
-import { readConfig } from "../src/config.js";
+import { readConfig, webViewStartup } from "../src/config.js";
 import { readWebConfig } from "./web-config.js";
 
 const host = "172.16.6.50:3003";
@@ -15,13 +15,50 @@ const callback = "/sso/mobile/callback";
 const code = "0123456789abcdef".repeat(2);
 const query = (state: string) => callback + "?code=" + code + "&state=" + state;
 
+test("startup distinguishes binding, public origin and WebView eligibility without printing credentials", () => {
+  function check(overrides: NodeJS.ProcessEnv) {
+    const values = { ...env, HOST: "172.16.6.50", ...overrides };
+    const report = webViewStartup(readConfig(values), values);
+    assert.doesNotMatch(JSON.stringify(report), /fictional-secret|web-client|secret value|private-api/);
+    return report.warnings.join("\n");
+  }
+  assert.equal(check({}), "");
+  assert.equal(check({ HOST: "0.0.0.0" }), "");
+  assert.equal(check({ HOST: "::1", APP_BASE_URL: "http://[::1]:3003" }), "");
+  assert.match(check({ APP_BASE_URL: "http://localhost:3003" }), /HOST and APP_BASE_URL/);
+  assert.match(check({ HOST: "127.0.0.1" }), /HOST and APP_BASE_URL/);
+  assert.match(check({ HOST: "172.16.6.51" }), /HOST and APP_BASE_URL/);
+  assert.match(check({ PORT: "3004" }), /PORT differs/);
+  assert.match(check({ APP_BASE_URL: "http://0.0.0.0:3003" }), /listener address/);
+  assert.match(check({ RITA_CLIENT_ID: "secret value" }), /disabled.*RITA_CLIENT_ID/);
+  assert.match(check({ NODE_ENV: undefined }), /disabled.*NODE_ENV/);
+  assert.match(check({ APP_BASE_URL: "http://example.test" }), /disabled.*APP_BASE_URL/);
+  assert.match(check({ WEBVIEW_LOCAL_SESSION_ENABLED: "true" }), /requires HTTPS/);
+  const tls = { HOST: "127.0.0.1", APP_BASE_URL: "https://app.example.test" };
+  assert.equal(check({ ...tls, RITA_API_URL: "https://private-api.example.test/api" }), "");
+  assert.match(check({ ...tls, RITA_API_URL: "http://private-api.example.test/api" }), /disabled.*RITA_API_URL/);
+});
+
+test("health can succeed while the WebView origin is mismatched", async () => {
+  const config = readWebConfig({ ...env, HOST: "172.16.6.50", APP_BASE_URL: "http://localhost:3003" });
+  const app = createApp(config);
+  await request(app).get("/health").set("Host", host).expect(200);
+  await request(app).get(start).set("Host", host).expect(404);
+  await request(app).get(start).set("Host", "localhost:3003").expect(200);
+});
+
 function fixture(overrides: NodeJS.ProcessEnv = {}) {
   let now = Date.now();
   let calls = 0;
+  let writes = 0;
   const unused = async (): Promise<never> => { calls++; throw new Error("Unexpected OAuth call"); };
   const config = readWebConfig({ ...env, ...overrides });
   const app = createApp(config, {
     now: () => now,
+    snapshots: { findById: () => undefined, syncVerifiedEmployee() {
+      writes++;
+      return { snapshotId: "private-local-id", status: "created" };
+    } },
     oauth: {
       exchange: unused, refresh: unused, revoke: unused, verify: unused,
       async exchangeWebView(input, attempt) {
@@ -29,7 +66,8 @@ function fixture(overrides: NodeJS.ProcessEnv = {}) {
         assert.equal(input, code);
         assert.equal(attempt.clientId, config.clientId);
         assert.equal(attempt.redirectUri, config.appUrl + callback);
-        return { name: "Demo", maskedEmail: "d***@example.test" };
+        return { sub: "12345678-1234-4123-8123-123456789012", name: "Demo",
+          email: "demo@example.test", active: true, employee_id: null };
       },
     },
   });
@@ -48,11 +86,11 @@ function fixture(overrides: NodeJS.ProcessEnv = {}) {
     const key = String(response.headers["set-cookie"]).split(";")[0]!;
     return { response, key, message, state: message.state as string };
   }
-  return { app, get, begin, advance: (ms: number) => { now += ms; }, calls: () => calls };
+  return { app, get, begin, advance: (ms: number) => { now += ms; }, calls: () => calls, writes: () => writes };
 }
 
 test("LAN start matches the native bridge contract and receipt never creates a login", async () => {
-  const { begin, get, calls } = fixture();
+  const { begin, get, calls, writes } = fixture();
   const { response, message, state, key } = await begin("rita_example.sid=legacy; rita_example.key=old");
   const cookies = response.headers["set-cookie"];
   assert.equal(cookies?.length, 1);
@@ -88,10 +126,11 @@ test("LAN start matches the native bridge contract and receipt never creates a l
   await get(query(state)).set("Cookie", key).expect(400);
   await get("/api/me").set("Cookie", key).expect(401);
   assert.equal(calls(), 0);
+  assert.equal(writes(), 0);
 });
 
 test("HTTPS in both uses the web client and Secure cookie behind the loopback proxy", async () => {
-  const { begin, get, app, calls } = fixture({
+  const { begin, get, app, calls, writes } = fixture({
     EXAMPLE_MODE: "both", RITA_MOBILE_CLIENT_ID: "mobile-client", NODE_ENV: "test",
     APP_BASE_URL: "https://demo.example.test:443", RITA_API_URL: "https://id.example.test/api",
   });
@@ -106,6 +145,8 @@ test("HTTPS in both uses the web client and Secure cookie behind the loopback pr
   assert.match(receipt.text, /Xác thực thành công/);
   assert.match(String(receipt.headers["set-cookie"]), /__Host-rita_example\.webview_attempt=;.*Secure/);
   assert.equal(calls(), 1);
+  assert.equal(writes(), 1);
+  assert.doesNotMatch(receipt.text, /private-local-id|demo@example.test/);
 });
 
 test("HTTPS exchange requires an HTTPS API or explicit development loopback", async () => {

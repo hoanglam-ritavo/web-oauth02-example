@@ -6,7 +6,7 @@
 
 Use Node.js 24 and npm from this project root. Install with `npm ci`. Rita ID must support OAuth access-token purpose enforcement (`token_use=oauth_access`), RS256/JWKS, the current userinfo profile, refresh and revoke contracts. Provision fictional test clients/accounts through your environment's supported process; this example does not provision them.
 
-This is a single-process RAM demo. `NODE_ENV=production` is rejected in every mode; HTTPS does not remove that restriction. Restart loses sessions and handoff replay state, and cannot guarantee revocation of credentials previously held in memory. Do not deploy multiple workers or describe these instructions as production provisioning.
+This demo uses one process, in-memory sessions and a private SQLite file for HTTPS WebView employee snapshots. `NODE_ENV=production` is rejected in every mode; HTTPS does not remove that restriction. Restart loses sessions and handoff replay state, and cannot guarantee revocation of credentials previously held in memory. Do not deploy multiple workers or describe these instructions as production provisioning.
 
 ## Web profile
 
@@ -27,7 +27,23 @@ The template listens on `127.0.0.1:3003`. Open `http://localhost:3003`; keep the
 Register `/sso/mobile/callback` as a second callback on the confidential web client.
 An HTTPS web profile enables employee verification automatically. Use an HTTPS Rita ID API, or
 HTTP loopback in isolated development. LAN HTTP WebView URLs only test callback delivery.
-See the [WebView setup](flows/web-flows/04-webview-receipt.md) for exact origins and failure handling.
+HTTPS WebView startup opens `WEBVIEW_SNAPSHOT_DB_PATH` (default `./data/webview-snapshots.sqlite`)
+using Node.js 24 and `node:sqlite`. Use an absolute path or a path relative to the example root.
+Use a separate writable local file per project and Rita ID environment. Keep the directory and
+all journal files outside public assets, restrict access to the service account and exclude them
+from source control. Existing databases must match the example schema. If startup fails, check the
+path, permissions and version. Keep the original file intact and select a fresh path for isolated tests.
+HTTP WebView and mobile-only startup skip database initialization.
+
+Deploy redirect support in Rita ID Mobile first. With older versions still using the same origin,
+keep `WEBVIEW_LOCAL_SESSION_ENABLED=false` or use an isolated compatible test environment.
+Enable it in the web process only after confirming HTTPS, the exact callback, the trusted proxy
+and a private writable snapshot path. Restart the single process to apply settings. Revert to
+false and restart for the verification-only screen. Existing in-memory sessions end on restart.
+Exclude callback queries, cookie headers, CSRF values and profiles from proxy logs.
+
+See the [WebView setup](flows/web-flows/04-webview-receipt.md) for exact origins, failure handling
+and read-only inspection.
 The native public-client profile below serves a separate integration.
 
 ## Mobile profile and device access

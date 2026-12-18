@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
 import axios, { type AxiosAdapter } from "axios";
+import type { VerifiedEmployee } from "../snapshots/types.js";
 import type { WebViewAttempt } from "../webview/attempts.js";
 import type { Config } from "../config.js";
 import { parseProfile, validSubject, type Profile } from "./profile.js";
@@ -9,9 +10,8 @@ export interface Identity { profile: Profile; expiresAt: number }
 export interface TokenSet { accessToken: string; refreshToken?: string; scopes: string[] }
 export interface Authorization extends Identity { tokens: TokenSet }
 export interface VerifiedProof extends Identity { scopes: string[] }
-export interface WebViewIdentity { name: string; maskedEmail: string }
 export interface WebViewOAuthClient {
-  exchangeWebView(code: string, attempt: WebViewAttempt): Promise<WebViewIdentity>;
+  exchangeWebView(code: string, attempt: WebViewAttempt): Promise<VerifiedEmployee>;
 }
 export class RevocationUnconfirmedError extends Error {
   constructor() { super("WebView token cleanup unconfirmed."); }
@@ -151,7 +151,7 @@ export function createOAuthClient(config: Config, options: {
     const { profile, expiresAt } = await proof(tokens, expectedSubject);
     return { profile, expiresAt };
   }
-  async function exchangeWebView(code: string, attempt: WebViewAttempt): Promise<WebViewIdentity> {
+  async function exchangeWebView(code: string, attempt: WebViewAttempt): Promise<VerifiedEmployee> {
     if (config.mode === "mobile" || publicClientId || !config.webViewEnabled || !config.secureCookie ||
         attempt.clientId !== clientId || attempt.redirectUri !== config.appUrl + "/sso/mobile/callback" ||
         attempt.expiresAt <= now()) throw new InvalidIdentityError();
@@ -170,11 +170,12 @@ export function createOAuthClient(config: Config, options: {
       const { profile } = await proof(tokens, undefined, required);
       if (profile.groups !== "EMPLOYEE" || !profile.active || !profile.name.trim())
         throw new InvalidIdentityError();
-      const email = /^([^@\s]+)@([^@\s]+)$/u.exec(profile.email.trim());
-      if (!email) throw new InvalidIdentityError();
-      const local = Array.from(email[1]!);
-      const maskedEmail = (local.length > 1 ? local[0] : "") + "***@" + email[2];
-      return { name: profile.name.trim(), maskedEmail };
+      const email = profile.email.trim();
+      if (!/^[^@\s]+@[^@\s]+$/u.test(email)) throw new InvalidIdentityError();
+      return {
+        sub: profile.sub, name: profile.name.trim(), email,
+        employee_id: profile.employee_id, active: profile.active,
+      };
     } finally {
       // No token survives this check, even after failure or a disconnected WebView.
       if (refresh) await revoke(refresh).catch(() => { throw new RevocationUnconfirmedError(); });

@@ -37,6 +37,7 @@ for (const mode of ['mobile', 'both'] as const) test(`real RSA/JWKS HTTP handoff
   assert.equal(f.refreshes(), 2);
   const logout = await fetch(f.origin + '/api/mobile/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${session.sessionKey}` } });
   assert.equal(logout.status, 200); assert.equal((await logout.json()).revokeConfirmed, true);
+  assert.equal(f.snapshotWrites(), 0);
   for (const call of f.calls) { assert.equal(call.body.client_id, 'mobile'); assert.equal('client_secret' in call.body, false); }
 });
 for (const variant of ['audience', 'signature', 'purpose', 'expiry', 'scope', 'subject', 'refresh-subject', 'refresh-scope']) test(`real provider rejects mobile ${variant}`, async t => {

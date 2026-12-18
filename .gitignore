@@ -9,4 +9,11 @@ dist/
 !.web.env.example
 !.mobile.env.example
 coverage/
+data/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
 

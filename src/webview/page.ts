@@ -1,5 +1,4 @@
 import type { Response } from "express";
-import type { WebViewIdentity } from "../auth/oauth-client.js";
 import { random } from "../auth/security.js";
 
 const pages = {
@@ -14,6 +13,10 @@ const pages = {
   verified: {
     status: 200, title: "Xác thực thành công",
     detail: "Rita Võ ID đã xác nhận danh tính của bạn.",
+  },
+  syncFailed: {
+    status: 200, title: "Chưa thể đồng bộ hồ sơ",
+    detail: "Không thể lưu thông tin tài khoản vào hệ thống. Vui lòng quay lại mục Ứng dụng trong Rita Võ ID và mở lại dự án để thử lại.",
   },
   rejected: {
     status: 200, title: "Xác thực thất bại",
@@ -38,8 +41,8 @@ const pages = {
 };
 
 type Page = Exclude<keyof typeof pages, "start" | "verified">
-  | { kind: "start"; message: string }
-  | { kind: "verified"; identity: WebViewIdentity };
+  | { kind: "start"; message: string; launchId?: string }
+  | { kind: "verified"; identity: { name: string; maskedEmail: string } };
 
 function escapeText(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
@@ -49,6 +52,7 @@ function escapeText(text: string): string {
 export function renderPage(res: Response, page: Page) {
   const kind = typeof page === "string" ? page : page.kind;
   const message = typeof page !== "string" && page.kind === "start" ? page.message : undefined;
+  const launchId = typeof page !== "string" && page.kind === "start" ? page.launchId : undefined;
   const profile = typeof page !== "string" && page.kind === "verified" ? `
     <dl>
       <dt>Họ và tên</dt><dd>${escapeText(page.identity.name)}</dd>
@@ -70,6 +74,7 @@ export function renderPage(res: Response, page: Page) {
   const bridge = message ? `<script nonce="${nonce}">
     window.addEventListener("load", function () {
       try {
+        ${launchId ? 'sessionStorage.setItem("rita.webview.launch", ' + JSON.stringify(launchId) + ');' : ""}
         window.ReactNativeWebView.postMessage(${JSON.stringify(message).replaceAll("<", "\\u003c")});
       } catch {
         document.querySelector("h1").textContent = "Mở dự án từ Rita Võ ID";

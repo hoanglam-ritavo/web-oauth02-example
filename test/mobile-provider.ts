@@ -60,9 +60,16 @@ export async function mobileProvider(mode: "mobile" | "both" = "mobile") {
     RITA_MOBILE_CLIENT_ID: 'mobile' });
   const oauth = createOAuthClient(config, { publicClientId: 'mobile', now: () => time });
   const sessions = new MobileSessions(config.mobile, oauth, () => time);
-  const server = createApp(config, { mobileSessions: sessions, now: () => time }).listen(0, '127.0.0.1');
+  let snapshotWrites = 0;
+  const server = createApp(config, {
+    mobileSessions: sessions, now: () => time,
+    snapshots: { findById: () => undefined, syncVerifiedEmployee() {
+      snapshotWrites++;
+      throw new Error('Mobile API must not sync WebView snapshots');
+    } },
+  }).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  return { origin: origin(server), sessions, state, subject, calls, sign, issue,
+  return { origin: origin(server), sessions, state, subject, calls, sign, issue, snapshotWrites: () => snapshotWrites,
     refreshes: () => refreshes, advance: (ms: number) => { time += ms; },
     handoff: async () => ({ ...await issue(), handoffId: 'a'.repeat(64), clientId: 'mobile' }),
     close: async () => {

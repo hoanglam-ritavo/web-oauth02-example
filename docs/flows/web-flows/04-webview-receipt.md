@@ -1,11 +1,11 @@
-# Rita ID WebView employee verification (Phase 2.1)
+# Rita ID WebView employee verification, snapshots and local sessions
 
 [Flow index](../README.md) · [Web profile](../../deployment.md#web-profile) · [Routes](../../../test/webview.test.ts) · [Identity tests](../../../test/webview-identity.test.ts)
 
 Open the example from **Ứng dụng** in Rita Võ ID Mobile. Express serves both the external backend
-and two standalone pages in the same WebView. HTTPS automatically verifies the employee through
-Rita ID. HTTP development URLs retain the Phase 1.1 simulated receipt. The example creates no
-profile snapshot or application login. Existing web sessions stay unchanged.
+and standalone pages in the same WebView. HTTPS automatically verifies the employee through
+Rita ID and syncs a minimal employee profile in SQLite. HTTP development URLs retain the Phase 1.1
+simulated receipt without database access. HTTPS can also start a local session. Existing browser sessions stay unchanged.
 
 ## Isolated LAN setup
 
@@ -50,6 +50,22 @@ by this process. HTTP WebView accepts localhost, 127.0.0.1, [::1] and canonical 
 Loopback on a phone reaches the phone, so use forwarding or the computer's LAN address.
 Opening the start page in a regular browser displays instructions because the native bridge is absent.
 
+### Troubleshooting LAN startup
+
+`npm run dev` reads `.env`. The `npm run dev:web` profile reads `.web.env`.
+Process variables take precedence over either file. Restart the active process after editing
+its settings. In development check the listening address, public origin, mode, start URL
+and callback printed on startup. Warnings do not change which hosts are allowed.
+
+- If the LAN health request fails, check the actual listener and network reachability.
+  A loopback-only bind cannot serve the computer's LAN IP.
+- If `/health` returns 200 and `/sso/mobile/start` returns 404, compare the exact request
+  scheme, hostname and port with `APP_BASE_URL`. Check web/both mode and the WebView
+  eligibility warnings. Health alone does not verify the WebView host check.
+- Test the start URL without parameters. Expect HTTP 200. Register the generated callback
+  on the confidential client. Opening the callback directly without a pending attempt,
+  code and state results in HTTP 400.
+
 The LAN HTTP exception is specific to this WebView test. For ordinary browser login restore
 the registered loopback origin, or use HTTPS to test both flows together. Remove test URLs after use.
 
@@ -66,7 +82,7 @@ client with the authorization code grant and `openid profile email` scopes.
 Configure `RITA_API_URL` as the HTTPS base URL of the same isolated Rita ID environment used by
 the app. Only explicit `NODE_ENV=development` permits HTTP to a local API on localhost, 127.0.0.1
 or [::1]. A base path such as `/api` is preserved for all provider requests. An unsupported
-API origin disables HTTPS WebView routes with 404. No additional switch is required.
+API origin disables HTTPS WebView routes with 404. Verification and snapshot sync require no additional switch.
 
 1. Open the project from Applications and confirm consent if requested. The server consumes
    the matching attempt before exchanging its code with the PKCE verifier and WebView redirect URI.
@@ -76,12 +92,92 @@ API origin disables HTTPS WebView routes with 404. No additional switch is requi
 3. If a refresh token was returned, the server calls `POST /auth/oauth/revoke` once, even after
    verification errors. A successful response acknowledges the request. Access JWTs may remain
    valid until expiry. The example keeps no tokens for retries or subsequent login.
-4. Expect **Xác thực thành công**, the employee name and a masked email such as
+4. The server syncs the snapshot once verification and any required revocation have succeeded.
+   A failed write hides the profile and shows **Chưa thể đồng bộ hồ sơ**. Reopen the project to try again.
+5. By default expect **Xác thực thành công**, the employee name and a masked email such as
    `n***@example.test`. The server renders only those display fields. A different employee
    opening the project starts a new attempt, independent of any previous browser identity.
 
 Token exchange, JWKS, userinfo and revocation each have a ten-second timeout. An exchange timeout
 can leave an unknown grant at Rita ID. Reopen the project for a fresh attempt. Never replay a code.
+
+## Local WebView session
+
+Phase 3 is opt-in. First use a Rita ID Mobile version that accepts a redirect from the exact
+HTTPS callback to the same origin's `/sso/mobile/app`. On the web process set
+`WEBVIEW_LOCAL_SESSION_ENABLED=true` in its active environment (`.web.env` for `dev:web`).
+Restart the single process. Keep the same client, start URL and callback registration.
+The app page is never an OAuth redirect URI. HTTP remains receipt-only even with the flag on.
+The default false setting preserves Phase 2.2 on HTTPS. No changes are needed in Rita ID or the portal.
+
+1. Open the project from Applications. Start invalidates the previous local session identified by
+   this cookie jar and sets a new temporary cookie. The start page records a random launch marker
+   in `sessionStorage` under `rita.webview.launch`. Only the usual OAuth request crosses the bridge.
+2. After verification, upstream refresh revocation when required and SQLite commit, the callback
+   sets two Secure, HttpOnly, SameSite=Lax, host-only cookies at path /,
+   `__Host-rita_example.wv_access` and `__Host-rita_example.wv_refresh`.
+   A 303 opens `/sso/mobile/app` in the same WebView. No credentials travel in the redirect.
+3. The page sends `X-WebView-Launch` on all calls under `/sso/mobile/api`. GET `session`
+   returns absolute deadlines in epoch milliseconds and a CSRF token held in memory. GET `me`
+   shows the name, masked email, employee code and active status from the current snapshot.
+   **Kiểm tra API riêng** calls GET `private/example`. The page has no access to the cookies.
+4. **Làm mới phiên** posts to `refresh`. Both cookies rotate together and the initial absolute
+   expiry remains fixed. An access-expired read shares one pending refresh and retries once.
+   Replaying a spent refresh with valid launch and CSRF context ends that session.
+   POST requests require the exact Origin, `X-CSRF-Token` and a JSON object `{}`.
+   A failed or uncertain refresh hides the profile and requires reopening the project.
+5. **Đăng xuất khỏi X** posts to `logout`, clears just this pair and leaves the signed-out page
+   visible. Use the native Back control to leave. Leaving the page or receiving the native
+   `rita-webview-close` event also attempts logout. Network failure or sudden termination can
+   prevent cleanup. A fresh launch always requires authorization again. Test switching employees
+   on the same device as well as independent devices.
+
+Local access defaults to 15 minutes and the absolute lifetime to 8 hours. See the
+[configuration table](../../../README.md) for overrides. Capacity defaults to 1000 live sessions.
+A full store returns 503 without issuing a pair. Restart invalidates all sessions and keeps SQLite.
+Eligibility is checked against the local snapshot. Changes at Rita ID while X is open do not
+push immediate revocation to X.
+
+## Employee snapshots
+
+Only HTTPS WebView callbacks write to `employee_profile_snapshots`. The example stores the current
+record for each verified employee. Browser login and native bearer APIs do not sync this table.
+
+| Column | Meaning |
+| --- | --- |
+| `id` | Stable local UUID generated on first insert |
+| `rita_user_id` | Unique verified Rita ID subject, equal to UserInfo `_id` |
+| `name`, `email` | Employee name and full email, trimmed on the server |
+| `employee_id` | Nullable text, preserving leading zeros |
+| `active` | Integer 0 or 1 from the last successful check. Only active employees pass verification |
+| `created_at` | First successful sync, UTC ISO 8601 |
+| `updated_at` | Creation or last profile change, UTC ISO 8601 |
+| `last_synced_at` | Last successful sync, including unchanged profiles, UTC ISO 8601 |
+
+Email and employee code can change or be shared. Only the Rita ID UUID identifies a row.
+No background task updates inactive employees. Always verify with Rita ID before using an identity.
+No credentials, raw UserInfo, phone, avatar, position or historical versions are saved.
+
+The default file is `data/webview-snapshots.sqlite` in the project root. It contains personal
+information including the full email. Use fictional data in a private directory and a distinct
+`WEBVIEW_SNAPSHOT_DB_PATH` for each environment. The file persists after restart and logout.
+The demo has no automatic expiry. Protect backups and remove disposable test files after shutdown
+in accordance with your retention policy. Git ignores the default directory and SQLite files.
+
+For a read-only check after a successful test, open the configured file in a SQLite client in
+read-only mode. Compare the counts and timestamps before and after reopening the same project.
+
+```sql
+PRAGMA user_version;
+SELECT count(*) AS employees, count(DISTINCT rita_user_id) AS identities
+FROM employee_profile_snapshots;
+SELECT created_at, updated_at, last_synced_at
+FROM employee_profile_snapshots
+ORDER BY last_synced_at DESC LIMIT 5;
+```
+
+Expect version 1 and equal counts. Opening the same unchanged account again advances only
+`last_synced_at`. Snapshot IDs and sync outcomes stay server-side. No snapshot endpoint is exposed.
 
 ## Protocol and failure handling
 
@@ -95,9 +191,9 @@ can leave an unknown grant at Rita ID. Reopen the project for a fresh attempt. N
   The verifier stays on the server. Rita ID Mobile adds `webview_project_id` and authorizes natively.
 - The same WebView loads `GET /sso/mobile/callback` with exactly one `code` (32 lowercase hex
   characters) and one `state` (43 Base64URL characters). The server checks cookie and state,
-  consumes the attempt and clears its temporary cookie. Both paths finish on the callback page
-  without a redirect, external assets or raw callback values in the response.
-- After successful correlation, the result page uses HTTP 200 so the app can display it inline.
+  consumes the attempt and clears its temporary cookie. Only enabled Phase 3 success redirects.
+  Other outcomes finish inline without raw callback values in the response.
+- After successful correlation, inline results normally use HTTP 200 so the app can display it inline.
   Identity rejection and provider outages show separate messages. Unconfirmed refresh revocation
   takes precedence over other outcomes and hides the profile. No raw provider errors are exposed.
 - Missing, expired, superseded or repeated attempts return 400. Unsupported origins, modes and paths

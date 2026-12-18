@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -8,23 +8,35 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { projectRoot } from '../src/environment.js';
 
-for (const mode of ['web', 'mobile']) test(`isolated ${mode} startup from unrelated cwd logs only mode/address`, { timeout: 20_000 }, async t => {
+for (const scenario of ['web', 'mobile', 'https', 'broken-db']) test(`isolated ${scenario} startup from unrelated cwd`, { timeout: 20_000 }, async t => {
+  const mode = scenario === 'mobile' ? 'mobile' : 'web';
+  const secure = scenario === 'https' || scenario === 'broken-db';
   const root = mkdtempSync(join(tmpdir(), 'rita-startup-'));
   // Copy implementation only, never any local environment file.
   const artifact = process.env.TEST_STARTUP_ARTIFACT === 'dist' ? 'dist' : 'src';
   cpSync(join(projectRoot, artifact), join(root, artifact), { recursive: true });
   writeFileSync(join(root, 'package.json'), '{"type":"module"}');
   symlinkSync(join(projectRoot, 'node_modules'), join(root, 'node_modules'), 'junction');
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const fixture: { stop?: () => Promise<void> } = {};
+  t.after(async () => {
+    // Wait for the process owning the SQLite file before removing its temporary root on Windows.
+    await fixture.stop?.();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  });
   const portReservation = createServer().listen(0, '127.0.0.1');
   await once(portReservation, 'listening');
   const port = (portReservation.address() as { port: number }).port;
   await new Promise<void>((resolve, reject) => portReservation.close(error => error ? reject(error) : resolve()));
-  writeFileSync(join(root, `.${mode}.env`), `EXAMPLE_MODE=${mode}\nPORT=${port}\n` +
+  const snapshotPath = join(root, 'private.sqlite');
+  if (scenario === 'broken-db') writeFileSync(snapshotPath, 'incompatible file');
+  writeFileSync(join(root, `.${mode}.env`), 'WEBVIEW_SNAPSHOT_DB_PATH=private.sqlite\n' +
+    (scenario === 'web' ? `NODE_ENV=development\nAPP_BASE_URL=http://127.0.0.1:${port}\n` : '') +
+    (secure ? 'APP_BASE_URL=https://app.example.test\nRITA_API_URL=https://id.example.test\n' : '') +
+    `EXAMPLE_MODE=${mode}\nPORT=${port}\n` +
     (mode === 'web' ? 'RITA_CLIENT_ID=fictional-web\nRITA_CLIENT_SECRET=DO_NOT_LOG_THIS_SECRET\n' : 'RITA_MOBILE_CLIENT_ID=fictional-mobile\n'));
   writeFileSync(join(root, '.env'), 'NODE_ENV=production\nEXAMPLE_MODE=invalid\n');
   const args = artifact === 'dist' ? [join(root, 'dist/server.js')] :
-    [join(projectRoot, 'node_modules/tsx/dist/cli.mjs'), join(root, 'src/server.ts')];
+    ['--import', import.meta.resolve('tsx'), join(root, 'src/server.ts')];
   const child = spawn(process.execPath, [...args, `--profile=${mode}`], {
     cwd: tmpdir(), env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH },
     stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
@@ -33,7 +45,15 @@ for (const mode of ['web', 'mobile']) test(`isolated ${mode} startup from unrela
   let errors = '';
   child.stderr.on('data', chunk => { errors += chunk.toString(); });
   const closed = once(child, 'close');
-  t.after(async () => { child.kill(); await closed; });
+  fixture.stop = async () => { child.kill(); await closed; };
+  if (scenario === 'broken-db') {
+    child.stdout.on('data', chunk => { output += chunk.toString(); });
+    const [code] = await closed;
+    assert.notEqual(code, 0);
+    assert.match(errors, /Unable to initialize the WebView snapshot database/);
+    assert.doesNotMatch(output + errors, /listening at|DO_NOT_LOG|private\.sqlite|SQLITE_/);
+    return;
+  }
   await new Promise<void>((resolve, reject) => {
     child.on('error', reject);
     child.on('exit', () => reject(new Error('Startup exited before listening: ' + errors)));
@@ -42,8 +62,17 @@ for (const mode of ['web', 'mobile']) test(`isolated ${mode} startup from unrela
       if (output.includes('listening at')) resolve();
     });
   });
-  assert.equal(output.trim(), `OAuth example (${mode}) listening at 127.0.0.1:${port}`);
-  assert.equal(errors, '');
+  const expected = scenario === 'web' ? [
+    `[WebView] Public origin http://127.0.0.1:${port}`,
+    '[WebView] WebView enabled (HTTP simulation)',
+    `[WebView] Start http://127.0.0.1:${port}/sso/mobile/start`,
+    `[WebView] Callback http://127.0.0.1:${port}/sso/mobile/callback`,
+  ] : [];
+  expected.push(`OAuth example (${mode}) listening at 127.0.0.1:${port}`);
+  assert.deepEqual(output.trim().split(/\r?\n/), expected);
+  assert.equal(existsSync(snapshotPath), secure);
+  if (!secure) assert.equal(errors, '');
+  else assert.doesNotMatch(errors, /DO_NOT_LOG|private\.sqlite|SQLITE_/);
   assert.doesNotMatch(output, /DO_NOT_LOG|clientSecret|fictional-/);
   const health = await fetch(`http://127.0.0.1:${port}/health`);
   assert.equal(health.status, 200);

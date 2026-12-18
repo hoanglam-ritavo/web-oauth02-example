@@ -5,10 +5,12 @@ The web branch is a confidential OAuth client. Rita ID issues the OAuth tokens; 
 The browser only holds an opaque HttpOnly cookie. There is no EJS or express-session dependency.
 
 **Rita ID WebView** uses the confidential web client in web or both mode.
-[Phase 2.1 setup](docs/flows/web-flows/04-webview-receipt.md) covers opening this project from
+[WebView setup](docs/flows/web-flows/04-webview-receipt.md) covers opening this project from
 Applications. HTTPS automatically verifies the employee, requests revocation of any issued refresh
-token and shows the name and masked email. HTTP development URLs still show only the simulated receipt.
-Neither path creates an application session.
+token, syncs one SQLite profile per Rita ID and shows the name and masked email.
+HTTP development URLs still show only the simulated receipt.
+For a compatible Rita ID Mobile release, enable [Phase 3](docs/flows/web-flows/04-webview-receipt.md#local-webview-session)
+to enter a separate signed-in page after HTTPS verification. The switch defaults to off.
 
 **Mobile backend B** can run independently or alongside the browser SPA. It accepts Mobile A's OAuth handoff,
 keeps the replacement tokens server-side and issues an opaque Bearer session key X. Enable it explicitly;
@@ -18,7 +20,7 @@ For step-by-step setup see [deployment](docs/deployment.md); choose a [web or mo
 
 | Mode | Enabled routes | Credentials |
 | --- | --- | --- |
-| web | SPA, browser auth/private APIs, WebView identity check, health | Confidential web client ID and secret |
+| web | SPA, browser auth/private APIs, WebView identity check and optional local session, health | Confidential web client ID and secret |
 | mobile | /api/mobile and health; no SPA/browser auth | Public mobile client ID, no secret |
 | both | Both branches with separate stores | Both sets; distinct client IDs |
 
@@ -32,7 +34,9 @@ See [architecture](ARCHITECTURE.md), [login](docs/flows/web-flows/01-login-and-g
 [private APIs](docs/flows/web-flows/02-private-resource-request.md), [refresh/logout](docs/flows/web-flows/03-refresh-and-session-termination.md)
 and the [test matrix](docs/TEST-MATRIX.md).
 
-**Demo only:** one process, RAM store, production startup disabled. Restart loses sessions.
+**Demo only.** One process, production startup disabled. Restart clears RAM sessions and pending
+attempts. [Employee snapshots](docs/flows/web-flows/04-webview-receipt.md#employee-snapshots)
+survive in a private SQLite file.
 There is no cross-instance refresh lock or persistence. Logging out here does not log out of Rita ID SSO.
 
 ## Local setup
@@ -50,7 +54,9 @@ npm run dev:web
 ```
 
 Configure the client ID/secret in your local .web.env; never commit real credentials.
-Open http://localhost:3003. Do not mix localhost with 127.0.0.1 during a login.
+For LAN WebView setup, check the listener and public origin printed in development
+and follow [LAN troubleshooting](docs/flows/web-flows/04-webview-receipt.md#troubleshooting-lan-startup).
+For default browser login, open http://localhost:3003. Do not mix localhost with 127.0.0.1 during a login.
 
 | Variable | Default / requirement |
 | --- | --- |
@@ -62,6 +68,11 @@ Open http://localhost:3003. Do not mix localhost with 127.0.0.1 during a login.
 | RITA_API_URL | http://localhost:3000/api; optional path prefix |
 | RITA_CLIENT_ID | Required in web/both: confidential client ID |
 | RITA_CLIENT_SECRET | Required in web/both, server-only |
+| WEBVIEW_LOCAL_SESSION_ENABLED | `false` by default. Enable only for compatible HTTPS WebViews in web/both. |
+| WEBVIEW_ACCESS_TOKEN_TTL_SECONDS | Local access lifetime, default 900. Must be shorter than the refresh lifetime. |
+| WEBVIEW_REFRESH_TOKEN_TTL_SECONDS | Absolute session lifetime from login, default 28800, maximum 86400. |
+| WEBVIEW_MAX_SESSION_ENTRIES | WebView RAM session capacity, default 1000. Lifetimes and capacity use positive integers. |
+| WEBVIEW_SNAPSHOT_DB_PATH | Optional, defaults to `./data/webview-snapshots.sqlite` under the project root. Only used by eligible HTTPS WebView in web/both. |
 | SESSION_MAX_AGE_HOURS | 8; greater than 0 and at most 24 |
 | MAX_SESSION_ENTRIES | 10000; positive safe integer |
 | HOST | 127.0.0.1; listen hostname/IP, does not change APP_BASE_URL/callback/proxy trust |
@@ -118,7 +129,13 @@ The table below describes web/both routes plus shared health. Mobile endpoints a
 | GET | / and extensionless navigation paths | Static SPA shell, no embedded identity/CSRF |
 | GET | /api/session | 200 `{ authenticated, csrf, session }`; creates anonymous entry when needed |
 | GET | /sso/mobile/start | Set a temporary cookie and ask Rita ID Mobile for authorization via the WebView bridge |
-| GET | /sso/mobile/callback | Consume the attempt once. Verify the employee on HTTPS or show an HTTP test receipt |
+| GET | /sso/mobile/callback | Consume the attempt, verify and sync on HTTPS, then show a receipt or redirect to the local app. HTTP always returns a simulated receipt. |
+| GET | /sso/mobile/app | Phase 3 HTML shell, no embedded profile |
+| GET | /sso/mobile/api/session | Phase 3 session deadlines and CSRF token |
+| GET | /sso/mobile/api/me | Signed-in employee display fields from SQLite |
+| GET | /sso/mobile/api/private/example | Exercise protected access |
+| POST | /sso/mobile/api/refresh | Rotate both local credentials within the initial deadline |
+| POST | /sso/mobile/api/logout | Revoke only this local session and clear its cookies |
 | GET | /auth/login | Bind one state/PKCE attempt and redirect to portal |
 | GET | /auth/callback | Consume attempt, exchange/verify, rotate cookie, redirect to `/?auth=<safe-code>` |
 | GET | /api/me | Guard and fresh userinfo profile |
